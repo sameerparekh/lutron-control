@@ -69,6 +69,7 @@ function render(s) {
   const errs = [];
   if (s.outlet.error) errs.push('Bridge: ' + s.outlet.error);
   if (s.weather.error) errs.push('Weather: ' + s.weather.error);
+  if (s.schedule.error) errs.push('Lutron schedule: ' + s.schedule.error + (s.schedule.readAt ? ' (using the one read ' + time(s.schedule.readAt) + ')' : ' (the outlet will not be turned back on until it can be read)'));
   if (s.stateError) errs.push('Saved state: ' + s.stateError + ' (a restart forgets that the server turned the outlet off)');
   $('errors').innerHTML = errs.map((e) => '<p class="err">' + esc(e) + '</p>').join('');
 
@@ -91,7 +92,7 @@ function render(s) {
 
   const m = s.weather.measured;
   $('meta').innerHTML =
-    '<p>Lutron schedule window: ' + (s.schedule.open ? 'open, closes ' + time(s.schedule.closesAt) : 'closed, opens ' + time(s.schedule.opensAt)) + '</p>' +
+    '<p>Lutron schedule window (read from the bridge): ' + (s.schedule.open ? 'open' + (s.schedule.closesAt ? ', closes ' + time(s.schedule.closesAt) : '') : 'closed' + (s.schedule.opensAt ? ', opens ' + time(s.schedule.opensAt) : ', and no event turns the outlet on')) + '</p>' +
     '<p>Weather: ' + esc(s.weather.source || 'none yet') + ', fetched ' + ago(s.weather.fetchedAt, s.now) + '; forecast issued ' + ago(s.weather.forecastIssuedAt, s.now) + '</p>' +
     '<p>Measured at the station: ' +
     (m && (m.sustainedMph !== null || m.gustMph !== null)

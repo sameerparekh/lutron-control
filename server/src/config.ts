@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { ScheduleConfig } from './rules/schedule.js';
 
 /** Sanity ceiling for any wind threshold; anything above is a typo, not a setting. */
 const MAX_MPH = 200;
@@ -75,20 +74,15 @@ const EnvSchema = z.object({
   /** A forecast issued longer ago than this counts as stale data, even if the fetch succeeded. */
   WEATHER_FORECAST_MAX_AGE_MINUTES: minutes(720),
   /**
-   * The owner's Lutron app program, mirrored so the server never turns the outlet on outside it
-   * (docs/plan.md). Defaults are the program confirmed on 2026-12-09.
+   * The schedule itself is read from the bridge (server/src/lutron/schedule.ts). Its astronomic
+   * events are placed in time here, in this zone at LATITUDE/LONGITUDE.
    */
   SCHEDULE_TIME_ZONE: z
     .string()
     .refine(validTimeZone, 'must be an IANA time zone like America/Denver')
     .default('America/Denver'),
-  /** When the program turns the outlet on, in minutes relative to sunrise (within ±12 h). */
-  SCHEDULE_ON_SUNRISE_OFFSET_MINUTES: z.coerce.number().int().min(-720).max(720).default(-60),
-  /** When the program turns the outlet off, local 24-hour time. */
-  SCHEDULE_OFF_LOCAL_TIME: z
-    .string()
-    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM, 24-hour')
-    .default('22:00'),
+  /** How often to re-read the schedule from the bridge, so an edit in the Lutron app is seen. */
+  SCHEDULE_REFRESH_MINUTES: minutes(60),
   HOST: z.string().min(1).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   /**
@@ -129,7 +123,7 @@ export interface Config {
   weatherRequestTimeoutMs: number;
   dryRun: boolean;
   wind: WindConfig;
-  schedule: ScheduleConfig;
+  schedule: { timeZone: string; latitude: number; longitude: number; refreshMinutes: number };
   host: string;
   port: number;
   logLevel: z.infer<typeof EnvSchema>['LOG_LEVEL'];
@@ -213,13 +207,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     },
     schedule: {
       timeZone: e.SCHEDULE_TIME_ZONE,
-      onSunriseOffsetMinutes: e.SCHEDULE_ON_SUNRISE_OFFSET_MINUTES,
-      offLocalTime: {
-        hour: Number(e.SCHEDULE_OFF_LOCAL_TIME.slice(0, 2)),
-        minute: Number(e.SCHEDULE_OFF_LOCAL_TIME.slice(3)),
-      },
       latitude: e.LATITUDE,
       longitude: e.LONGITUDE,
+      refreshMinutes: e.SCHEDULE_REFRESH_MINUTES,
     },
     host: e.HOST,
     port: e.PORT,

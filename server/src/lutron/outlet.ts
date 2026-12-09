@@ -1,6 +1,8 @@
 import type { Logger } from '../service/controller.js';
 import { findZone, listZones, onZoneStatus, readZoneOn, setZoneOn, type Zone } from './bridge.js';
 import { LeapConnection, type LeapTls } from './leap.js';
+import { readZoneSchedule } from './schedule.js';
+import type { ZoneEvent } from '../rules/schedule.js';
 
 export { UnknownZoneError } from './bridge.js';
 
@@ -12,6 +14,8 @@ export interface Outlet {
   connect(): Promise<void>;
   read(): Promise<boolean>;
   set(on: boolean): Promise<void>;
+  /** The Lutron app's timeclock events that switch this zone (read-only). */
+  readSchedule(): Promise<ZoneEvent[]>;
   close(): void;
 }
 
@@ -92,6 +96,10 @@ export function createLeapOutlet(deps: LeapOutletDeps): Outlet {
     set: async (on) => {
       const { conn: c, zone: z } = await ensure();
       await setZoneOn(c, z.id, on);
+    },
+    readSchedule: async () => {
+      const { conn: c, zone: z } = await ensure();
+      return readZoneSchedule(c, z.id);
     },
     close: () => {
       closed = true;

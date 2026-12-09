@@ -14,7 +14,7 @@ Sources: [pylutron-caseta](https://github.com/gurumitts/pylutron-caseta) (Home A
 - One-time **LAP pairing** on port 8083 while the bridge's button is pressed yields a client cert, its key and the bridge CA (`docs/process/secrets.md`).
 - The outlet is a switched **zone**. Off/on is a `CreateRequest` to `/zone/{id}/commandprocessor` with `GoToLevel` 0 or 100. The server subscribes to zone status so it sees manual and scheduled changes.
 - Library: [lutron-leap-js](https://github.com/thenewwazoo/lutron-leap-js) (TypeScript; has `PairingClient`, mDNS `BridgeFinder`; tested on Caséta Pro, RA3, QSX). We wrap its generic `request` for zone on/off.
-- Unverified until pairing: whether LEAP on Caséta exposes the app's schedule (timeclock events). If it does, the schedule window is read from the bridge; otherwise it is config.
+- The schedule is read from the bridge (verified 2026-12-09, firmware 08.28.13f000): `/timeclock` → `/timeclock/{id}/timeclockevent` → each event's `/programmingmodel` → `/preset` → `/presetassignment` (AffectedZone, Level). Events carry days of the week and a fixed time or a sunrise/sunset offset, not instants, so the server computes them (suncalc). It re-reads every `SCHEDULE_REFRESH_MINUTES`; if it has never read the schedule, it never turns the outlet back on. Recorded responses: `server/test/fixtures/lutron/schedule/`.
 
 ## Wind
 

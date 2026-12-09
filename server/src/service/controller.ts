@@ -10,7 +10,7 @@ import {
   type Decision,
   type Hold,
 } from '../rules/decide.js';
-import { scheduleWindow } from '../rules/schedule.js';
+import { scheduleWindow, type ZoneEvent, type ZoneSchedule } from '../rules/schedule.js';
 import type { WindSnapshot } from '../weather/client.js';
 import { hasWind } from '../weather/nws.js';
 import { maxInWindow } from '../weather/units.js';
@@ -80,7 +80,17 @@ export interface Status {
     gustOver: boolean;
     sustainedOver: boolean;
   }[];
-  schedule: { open: boolean; opensAt: string; closesAt: string };
+  /** The Lutron app's schedule for the outlet, as last read from the bridge. */
+  schedule: {
+    open: boolean;
+    opensAt: string | null;
+    closesAt: string | null;
+    /** The events that switch the outlet; empty until a read succeeds (window stays closed). */
+    events: ZoneEvent[];
+    readAt: string | null;
+    /** Why the latest read failed, or null. */
+    error: string | null;
+  };
   /** Why state can't be saved across restarts (STATE_DIR), or null when it can. */
   stateError: string | null;
   /** Decisions that sent a command or changed the assessment, newest first. */
@@ -140,6 +150,10 @@ export function createController({
    * the poll reads and decides right after, and a command's confirming push re-decides.
    */
   let usingOutlet = false;
+  let scheduleEvents: ZoneEvent[] = [];
+  let scheduleReadAt: Date | null = null;
+  let scheduleAttemptAt: Date | null = null;
+  let scheduleError: string | null = null;
   let last: { at: Date; decision: Decision } | null = null;
   const log: LogEntry[] = [];
   // Evaluations run one at a time, so a zone push can't interleave with a poll.
@@ -191,6 +205,49 @@ export function createController({
     }
   }
 
+  /**
+   * Re-reads the schedule every SCHEDULE_REFRESH_MINUTES, and on every poll until a read has
+   * succeeded. A failed re-read keeps the last schedule read; with none, the window stays closed
+   * and the server never turns the outlet back on (fail safe).
+   */
+  async function refreshSchedule() {
+    const now = clock.now();
+    const due =
+      scheduleReadAt === null ||
+      scheduleAttemptAt === null ||
+      now.getTime() - scheduleAttemptAt.getTime() >= config.schedule.refreshMinutes * MINUTE;
+    if (!due) return;
+    scheduleAttemptAt = now;
+    try {
+      usingOutlet = true;
+      scheduleEvents = await outlet.readSchedule().finally(() => (usingOutlet = false));
+      if (scheduleReadAt === null || scheduleError !== null) {
+        logger.info(
+          { events: scheduleEvents },
+          `read the Lutron schedule: ${scheduleEvents.length} event(s) switch the outlet`,
+        );
+      }
+      scheduleReadAt = now;
+      scheduleError = null;
+    } catch (e) {
+      scheduleError = message(e);
+      const fallback = scheduleReadAt
+        ? `keeping the one read at ${iso(scheduleReadAt)}`
+        : 'the outlet will not be turned back on until it can be read';
+      logger.warn({ err: e }, `could not read the Lutron schedule (${scheduleError}); ${fallback}`);
+    }
+  }
+
+  function windowAt(now: Date) {
+    const s: ZoneSchedule = {
+      timeZone: config.schedule.timeZone,
+      latitude: config.schedule.latitude,
+      longitude: config.schedule.longitude,
+      events: scheduleEvents,
+    };
+    return scheduleWindow(now, s);
+  }
+
   async function readOutlet() {
     try {
       usingOutlet = true;
@@ -205,7 +262,7 @@ export function createController({
 
   async function evaluate(trigger: Trigger) {
     const now = clock.now();
-    const window = scheduleWindow(now, config.schedule);
+    const window = windowAt(now);
     const decision = decide({
       now,
       snapshot,
@@ -283,6 +340,7 @@ export function createController({
       serial(async () => {
         await refreshWeather();
         await readOutlet();
+        await refreshSchedule();
         await evaluate('poll');
       }),
 
@@ -305,7 +363,7 @@ export function createController({
 
     status: () => {
       const now = clock.now();
-      const window = scheduleWindow(now, config.schedule);
+      const window = windowAt(now);
       const zone = outlet.zone;
       const d = last?.decision;
       return {
@@ -356,8 +414,11 @@ export function createController({
         forecast: forecast(now),
         schedule: {
           open: window.open,
-          opensAt: iso(window.opensAt),
-          closesAt: iso(window.closesAt),
+          opensAt: window.opensAt ? iso(window.opensAt) : null,
+          closesAt: window.closesAt ? iso(window.closesAt) : null,
+          events: scheduleEvents,
+          readAt: scheduleReadAt ? iso(scheduleReadAt) : null,
+          error: scheduleError,
         },
         stateError: store.error(),
         log: [...log],
