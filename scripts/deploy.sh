@@ -23,6 +23,12 @@ fi
 git pull --ff-only origin main
 # shellcheck source=scripts/lib/compose-env.sh
 source scripts/lib/compose-env.sh
+# Bind-mounted at /data (compose.yaml). The container runs as LUTRON_UID, so it must own it.
+mkdir -p state
+if [[ "$(stat -c %u state)" != "$LUTRON_UID" ]]; then
+  echo "warning: ./state is not owned by uid $LUTRON_UID (the certificates' owner); the server" >&2
+  echo "cannot save its hold there. Fix: sudo chown $LUTRON_UID:$LUTRON_GID state" >&2
+fi
 
 if ! docker compose pull lutron-control; then
   echo "Could not pull the image. If the GHCR package is private, make it public" >&2

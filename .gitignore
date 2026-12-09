@@ -21,3 +21,6 @@ update.log
 .update-rejected
 .update.lock
 .update-behind
+
+# Server state on the LAN host (STATE_DIR)
+state/

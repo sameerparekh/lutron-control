@@ -17,11 +17,15 @@ services:
       # HOST in .env has no effect here: choose where it is reachable with HTTP_BIND instead.
       HOST: 0.0.0.0
       PORT: '8080'
+      # Always the mounted ./state below, whatever .env says.
+      STATE_DIR: /data
     # Run as the owner of the certificate files, so a mode-600 key stays readable only to them.
     # scripts/deploy.sh sets these from the certificate directory's owner.
     user: '${LUTRON_UID:-1000}:${LUTRON_GID:-1000}'
     volumes:
       - '${LUTRON_CERT_DIR:-./certs}:/certs:ro'
+      # STATE_DIR (set in the Dockerfile): the hold survives restarts and auto-updates.
+      - './state:/data'
     healthcheck:
       test:
         [

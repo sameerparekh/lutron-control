@@ -14,6 +14,7 @@ import { scheduleWindow } from '../rules/schedule.js';
 import type { WindSnapshot } from '../weather/client.js';
 import { hasWind } from '../weather/nws.js';
 import { maxInWindow } from '../weather/units.js';
+import type { StateStore } from './stateStore.js';
 
 /** The slice of pino the service uses; Fastify's logger satisfies it. */
 export interface Logger {
@@ -80,6 +81,8 @@ export interface Status {
     sustainedOver: boolean;
   }[];
   schedule: { open: boolean; opensAt: string; closesAt: string };
+  /** Why state can't be saved across restarts (STATE_DIR), or null when it can. */
+  stateError: string | null;
   /** Decisions that sent a command or changed the assessment, newest first. */
   log: LogEntry[];
 }
@@ -100,6 +103,8 @@ export interface ControllerDeps {
   weather: { fetch(): Promise<WindSnapshot> };
   outlet: Outlet;
   logger: Logger;
+  /** Keeps the hold across restarts (service/stateStore.ts). */
+  store: StateStore;
 }
 
 /** Decision log entries kept in memory (lost on restart; docs/plan.md milestone 5). */
@@ -107,6 +112,7 @@ export const LOG_SIZE = 200;
 /** Hours of forecast the status shows. Display only; decide() uses WIND_LOOKAHEAD_MINUTES. */
 export const FORECAST_HOURS = 12;
 const MINUTE = 60_000;
+const sameHold = (a: Hold | null, b: Hold | null) => a?.since.getTime() === b?.since.getTime();
 const HOUR = 60 * MINUTE;
 const iso = (d: Date) => d.toISOString();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -117,6 +123,7 @@ export function createController({
   weather,
   outlet,
   logger,
+  store,
 }: ControllerDeps): Controller {
   let snapshot: WindSnapshot | null = null;
   let weatherError: string | null = null;
@@ -126,7 +133,8 @@ export function createController({
   let lastChange: Status['outlet']['lastChange'] = null;
   /** The state we last commanded, so the push that confirms it is credited to the server. */
   let expecting: boolean | null = null;
-  let hold: Hold | null = null;
+  let hold: Hold | null = store.load().hold;
+  if (hold) logger.info({ hold }, `resuming a hold from ${hold.since.toISOString()}`);
   /**
    * True while a poll or a command is using the outlet. A connection it opens needs no resync:
    * the poll reads and decides right after, and a command's confirming push re-decides.
@@ -204,8 +212,10 @@ export function createController({
       outletOn,
       hold,
       windowOpen: window.open,
+      windowOpenedAt: window.open ? window.opensAt : null,
       wind: config.wind,
     });
+    if (!sameHold(decision.hold, hold)) store.save({ hold: decision.hold });
     hold = decision.hold;
     let sent = false;
     let error: string | null = null;
@@ -349,6 +359,7 @@ export function createController({
           opensAt: iso(window.opensAt),
           closesAt: iso(window.closesAt),
         },
+        stateError: store.error(),
         log: [...log],
       };
     },

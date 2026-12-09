@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TestClock } from '../src/clock.js';
@@ -10,6 +13,7 @@ import {
   type Status,
 } from '../src/service/controller.js';
 import { createWeatherClient } from '../src/weather/client.js';
+import { createFileStateStore } from '../src/service/stateStore.js';
 import { makeTestCerts, type TestCerts } from './helpers/certs.js';
 import { FakeBridge } from './helpers/fakeBridge.js';
 import { WeatherNetwork } from './helpers/weatherNetwork.js';
@@ -27,6 +31,7 @@ let clock: TestClock;
 let logs: { level: string; msg: string }[];
 let controller: Controller;
 let closeOutlet: () => void;
+let stateDir: string;
 let lastOutlet: Outlet;
 
 function env(port: number, extra: Record<string, string> = {}) {
@@ -40,6 +45,7 @@ function env(port: number, extra: Record<string, string> = {}) {
     NWS_OBSERVATION_STATION: 'KBDU',
     NWS_USER_AGENT: 'lutron-control test',
     DRY_RUN: 'false',
+    STATE_DIR: stateDir,
     ...extra,
   };
 }
@@ -69,7 +75,14 @@ async function start(extra: Record<string, string> = {}, port?: number) {
     station: config.observationStation,
     requestTimeoutMs: config.weatherRequestTimeoutMs,
   });
-  controller = createController({ config, clock, weather, outlet, logger });
+  controller = createController({
+    config,
+    clock,
+    weather,
+    outlet,
+    logger,
+    store: createFileStateStore(config.stateDir, logger),
+  });
   const app = buildApp({ config, clock, status: () => controller.status() });
   return { app, config };
 }
@@ -98,6 +111,7 @@ beforeEach(() => {
   net = new WeatherNetwork();
   clock = new TestClock(RECORDED_AT);
   logs = [];
+  stateDir = mkdtempSync(join(tmpdir(), 'lutron-state-'));
 });
 
 afterEach(async () => {
@@ -323,6 +337,57 @@ describe('service loop', () => {
     await controller.tick(); // KBDU reported at 00:15Z in this recording
     clock.advanceMs((90 - 37 + 0.4) * MINUTE); // 01:45:24Z: 90.4 min after 00:15Z
     expect((await status(app)).weather.measuredNote).toMatch(/limit 90/);
+  });
+
+  it('remembers across a restart that it turned the outlet off, and still restores it', async () => {
+    await start();
+    net.windScale = 2;
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    closeOutlet();
+    await bridge.stop();
+    // Restart (an auto-update): a new process, same state directory.
+    bridge = new FakeBridge(certs);
+    bridge.levels.set(ZONE, 0);
+    const { app } = await start();
+    net.windScale = 0.5;
+    clock.advanceMs(61 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(100);
+    const s = await status(app);
+    expect(s.log[0]).toMatchObject({ command: 'on', sent: true });
+  });
+
+  it('keeps the hold in a file in the state directory', async () => {
+    await start();
+    net.windScale = 2;
+    await controller.tick();
+    const saved = JSON.parse(readFileSync(join(stateDir, 'state.json'), 'utf8')) as {
+      hold: { since: string } | null;
+    };
+    expect(saved.hold).toEqual({ since: '2026-12-09T00:52:00.000Z' });
+  });
+
+  it('starts without a hold, and says so, when the state file is unreadable', async () => {
+    writeFileSync(join(stateDir, 'state.json'), '{not json');
+    bridge.levels.set(ZONE, 0);
+    await start();
+    expect(logs.some((l) => l.level === 'warn' && /state.*unreadable/i.test(l.msg))).toBe(true);
+    net.windScale = 0.5;
+    await controller.tick();
+    // No remembered hold: the server never turns on an outlet it did not turn off.
+    expect(bridge.levels.get(ZONE)).toBe(0);
+  });
+
+  it('still turns the outlet off when the state directory cannot be written, and says so', async () => {
+    const file = join(stateDir, 'not-a-dir');
+    writeFileSync(file, '');
+    const { app } = await start({ STATE_DIR: join(file, 'state') }); // ENOTDIR
+    expect(logs.some((l) => l.level === 'error' && /state/i.test(l.msg))).toBe(true);
+    net.windScale = 2;
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    expect((await status(app)).stateError).toMatch(/not-a-dir/);
   });
 
   it('serves the status page with the dry-run banner', async () => {

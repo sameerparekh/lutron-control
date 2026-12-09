@@ -69,6 +69,7 @@ function render(s) {
   const errs = [];
   if (s.outlet.error) errs.push('Bridge: ' + s.outlet.error);
   if (s.weather.error) errs.push('Weather: ' + s.weather.error);
+  if (s.stateError) errs.push('Saved state: ' + s.stateError + ' (a restart forgets that the server turned the outlet off)');
   $('errors').innerHTML = errs.map((e) => '<p class="err">' + esc(e) + '</p>').join('');
 
   const t = s.thresholds;

@@ -91,6 +91,11 @@ const EnvSchema = z.object({
     .default('22:00'),
   HOST: z.string().min(1).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
+  /**
+   * Where the server keeps what must survive a restart: that it turned the outlet off (the hold),
+   * so it can still turn it back on after an auto-update. The Docker image sets /data.
+   */
+  STATE_DIR: z.string().min(1),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 });
 
@@ -128,6 +133,7 @@ export interface Config {
   host: string;
   port: number;
   logLevel: z.infer<typeof EnvSchema>['LOG_LEVEL'];
+  stateDir: string;
 }
 
 export interface LutronConnectionConfig {
@@ -218,6 +224,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     host: e.HOST,
     port: e.PORT,
     logLevel: e.LOG_LEVEL,
+    stateDir: e.STATE_DIR,
   };
 }
 

@@ -13,6 +13,7 @@ const wind = loadConfig({
   LONGITUDE: '-105.2705',
   NWS_OBSERVATION_STATION: 'KBDU',
   NWS_USER_AGENT: 'test',
+  STATE_DIR: '/unused',
 }).wind;
 
 const NOW = new Date('2026-12-09T17:00:00Z');
@@ -54,6 +55,7 @@ function input(o: Partial<DecideInput> = {}): DecideInput {
     outletOn: true,
     hold: null,
     windowOpen: true,
+    windowOpenedAt: at(-600),
     wind,
     ...o,
   };
@@ -204,6 +206,39 @@ describe('decide: turning back on', () => {
     const d = decide(input({ ...held(120), windowOpen: false }));
     expect(d.command).toBeNull();
     expect(d.hold).toBeNull();
+  });
+
+  it('releases a hold from before the current schedule window opened, instead of restoring', () => {
+    // Held during an earlier window (e.g. the server was down across the 22:00 close).
+    const d = decide(input({ ...held(700), windowOpenedAt: at(-600) }));
+    expect(d.command).toBeNull();
+    expect(d.hold).toBeNull();
+    expect(d.reasons.join(' ')).toMatch(/earlier schedule window/);
+  });
+
+  it('restores after wind that spans the schedule close, once it is calm', () => {
+    // Held since yesterday evening; windy all night. The schedule turned the outlet on when the
+    // window opened 5 min ago, and it is still windy, so the server turns it off again.
+    const windy = snapshot({ gust: series(25) });
+    const d1 = decide(
+      input({ outletOn: true, hold: { since: at(-700) }, windowOpenedAt: at(-5), snapshot: windy }),
+    );
+    expect(d1.command).toBe('off');
+    expect(d1.hold).toEqual({ since: NOW });
+    // 70 min later it is calm: the server restores what it turned off this window.
+    const d2 = decide(
+      input({
+        now: at(70),
+        outletOn: false,
+        hold: d1.hold,
+        windowOpenedAt: at(-5),
+        snapshot: snapshot({
+          fetchedAt: at(65),
+          measured: { at: at(60), sustainedMph: 3, gustMph: 6 },
+        }),
+      }),
+    );
+    expect(d2.command).toBe('on');
   });
 
   it('does not restore while alerts are unknown', () => {

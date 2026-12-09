@@ -16,6 +16,8 @@ export interface DecideInput {
   hold: Hold | null;
   /** Whether now is inside the Lutron schedule's on-window. */
   windowOpen: boolean;
+  /** When the current schedule window opened; null when closed. A hold from before it is stale. */
+  windowOpenedAt: Date | null;
   wind: WindConfig;
 }
 
@@ -147,6 +149,7 @@ export function decide({
   outletOn,
   hold,
   windowOpen,
+  windowOpenedAt,
   wind: c,
 }: DecideInput): Decision {
   const w = assess(snapshot, now, c);
@@ -161,12 +164,20 @@ export function decide({
 
   if (w.assessment === 'windy') {
     // On, or unknown: turn it off. Already off (e.g. by the schedule): leave it, take no hold.
-    if (outletOn !== false) return out('off', hold ?? { since: now });
+    // A hold from an earlier window is renewed when the server turns the outlet off again in this
+    // one (e.g. the schedule turned it on into wind), so this window's restore still applies.
+    const stale = hold !== null && windowOpenedAt !== null && hold.since < windowOpenedAt;
+    if (outletOn !== false) return out('off', hold === null || stale ? { since: now } : hold);
     return out(null, hold);
   }
   if (outletOn === true) return out(null, null); // on and not windy: nothing to hold
   if (hold === null) return out(null, null);
   if (!windowOpen) return out(null, null, ['outside the schedule window; hold released']);
+  if (windowOpenedAt !== null && hold.since < windowOpenedAt) {
+    // The window that would have released it closed while the server was away; whatever has
+    // happened to the outlet since (the schedule, a person) is not the server's to undo.
+    return out(null, null, ['hold is from an earlier schedule window; released']);
+  }
   if (w.assessment !== 'calm') return out(null, hold);
   const offFor = (now.getTime() - hold.since.getTime()) / MINUTE;
   if (offFor < c.minOffMinutes) {
