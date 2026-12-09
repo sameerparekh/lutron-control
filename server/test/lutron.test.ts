@@ -1,3 +1,4 @@
+import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { LeapConnection } from '../src/lutron/leap.js';
 import { findZone, listZones, onZoneStatus, readZoneOn, setZoneOn } from '../src/lutron/bridge.js';
@@ -177,5 +178,50 @@ describe('LEAP client against a fake Caséta bridge', () => {
     await closed;
     bridge = new FakeBridge(certs);
     port = await bridge.start();
+  });
+
+  it('gives up on a bridge that accepts TCP but never completes the TLS handshake', async () => {
+    const mute = createTcpServer(() => undefined);
+    await new Promise<void>((r) => mute.listen(0, '127.0.0.1', r));
+    const mutePort = (mute.address() as AddressInfo).port;
+    const timeouts = manualTimeouts();
+    try {
+      const attempt = LeapConnection.connect('127.0.0.1', mutePort, tls(), {
+        requestTimeoutMs: 15_000,
+        timeoutSignal: timeouts.timeoutSignal,
+      });
+      expect(timeouts.pending).toHaveLength(1);
+      expect(timeouts.pending[0]!.ms).toBe(15_000);
+      timeouts.pending[0]!.controller.abort();
+      await expect(attempt).rejects.toThrow(/timed out/);
+    } finally {
+      mute.close();
+    }
+  });
+
+  it('survives malformed pushes and a listener that throws, and keeps answering', async () => {
+    const c = await connect();
+    await readZoneOn(c, '1');
+    const seen: string[] = [];
+    onZoneStatus(c, () => {
+      throw new Error('listener bug');
+    });
+    const got = new Promise<void>((resolve) =>
+      onZoneStatus(c, (zone) => {
+        seen.push(zone);
+        resolve();
+      }),
+    );
+    bridge.sendRaw('null');
+    bridge.sendRaw('[]');
+    bridge.sendRaw('not json');
+    bridge.sendRaw('{"CommuniqueType":"ReadResponse"}');
+    bridge.sendRaw(
+      '{"CommuniqueType":"ReadResponse","Header":{"MessageBodyType":"OneZoneStatus"},"Body":{}}',
+    );
+    bridge.setLevelExternally('2', 100);
+    await got;
+    expect(seen).toEqual(['2']);
+    expect(await readZoneOn(c, '2')).toBe(true);
   });
 });

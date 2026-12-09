@@ -56,6 +56,11 @@ export class FakeBridge {
     this.broadcast(zone);
   }
 
+  /** Pushes a raw line to every client, to exercise malformed or unexpected messages. */
+  sendRaw(line: string): void {
+    for (const s of this.sockets) s.write(line + '\r\n');
+  }
+
   private accept(socket: TLSSocket) {
     this.sockets.add(socket);
     socket.on('close', () => this.sockets.delete(socket));
