@@ -4,7 +4,8 @@
 #   ssh plex.lan
 #   cd ~/lutron-control && scripts/deploy.sh
 #
-# Updates main, rebuilds the image, restarts the container, and waits for /api/health. Needs
+# Updates the checkout, pulls the image CI published from main, restarts the container, installs
+# the auto-update cron entry (scripts/update.sh, every 5 min) and waits for /api/health. Needs
 # Docker with the compose plugin, ./.env filled in (.env.example) and the pairing certificates
 # (scripts/pair-bridge.sh). DRY_RUN in .env decides whether commands are actually sent.
 #
@@ -14,29 +15,28 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-if [[ ! -f .env ]]; then
-  echo ".env is missing: copy .env.example and fill it in." >&2
-  exit 1
-fi
 if [[ "$(git rev-parse --abbrev-ref HEAD)" != main ]]; then
   echo "Not on main; check out main first (git checkout main)." >&2
   exit 1
 fi
+# The checkout supplies compose.yaml and these scripts; the server itself comes as an image.
 git pull --ff-only origin main
+# shellcheck source=scripts/lib/compose-env.sh
+source scripts/lib/compose-env.sh
 
-# Run as the owner of the certificate files (compose.yaml: user). .env is read with grep, not
-# sourced: values such as LUTRON_ZONE_NAME contain spaces.
-cert_dir="$(grep -E '^LUTRON_CERT_DIR=' .env | tail -1 | cut -d= -f2- || true)"
-cert_dir="${cert_dir%\"}"
-cert_dir="${cert_dir#\"}"
-cert_dir="${cert_dir/#\~/$HOME}"
-cert_dir="${cert_dir:-./certs}"
-if [[ ! -d "$cert_dir" ]]; then
-  echo "Certificate directory $cert_dir not found; pair first: scripts/pair-bridge.sh" >&2
+if ! docker compose pull lutron-control; then
+  echo "Could not pull the image. If the GHCR package is private, make it public" >&2
+  echo "(github.com/sameerparekh?tab=packages > lutron-control > Package settings)" >&2
+  echo "or run: docker login ghcr.io" >&2
   exit 1
 fi
-LUTRON_UID="$(stat -c %u "$cert_dir")" LUTRON_GID="$(stat -c %g "$cert_dir")" \
-  docker compose up -d --build
+docker compose up -d --no-build lutron-control
+
+# Auto-update: every 5 minutes, pull :latest and restart if CI published a new image.
+# Idempotent: replaces this script's own crontab line and leaves every other entry alone.
+update_line="*/5 * * * * $(pwd)/scripts/update.sh >> $(pwd)/update.log 2>&1 # lutron-control auto-update"
+{ crontab -l 2>/dev/null | grep -v '# lutron-control auto-update' || true; echo "$update_line"; } | crontab -
+echo "Auto-update installed: $update_line"
 
 for _ in $(seq 1 30); do
   # e.g. 0.0.0.0:8080, or the HTTP_BIND address; 0.0.0.0 is reached through loopback.
