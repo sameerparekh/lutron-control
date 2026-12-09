@@ -64,7 +64,7 @@ describe('weather client', () => {
     expect(net.requests.filter((r) => r.url.includes('/points/'))).toHaveLength(1);
   });
 
-  it('falls back to Open-Meteo when the NWS forecast fails, and says alerts are unknown', async () => {
+  it('falls back to Open-Meteo when the NWS forecast fails, keeping the KBDU measurement', async () => {
     const net = fakeNetwork((url) => url.includes('/gridpoints/'));
     const client = createWeatherClient({
       fetch: net.fetch,
@@ -74,7 +74,8 @@ describe('weather client', () => {
     });
     const w = await client.fetch();
     expect(w.source).toBe('open-meteo');
-    expect(w.observation?.at).toEqual(new Date('2026-12-09T00:45:00Z'));
+    // A measured station reading beats Open-Meteo's modelled "current" value.
+    expect(w.observation?.at).toEqual(new Date('2026-12-09T00:15:00Z'));
     expect(w.gust.length).toBeGreaterThan(0);
     // Alerts still come from NWS when that endpoint works.
     expect(w.alerts).toEqual([]);
@@ -100,5 +101,17 @@ describe('weather client', () => {
       userAgent: UA,
     });
     await expect(client.fetch()).rejects.toThrow(/forecast/);
+  });
+
+  it("uses Open-Meteo's current reading when NWS has neither forecast nor observation", async () => {
+    const net = fakeNetwork((url) => url.includes('/gridpoints/') || url.includes('/stations/'));
+    const client = createWeatherClient({
+      fetch: net.fetch,
+      clock: now,
+      location: LOCATION,
+      userAgent: UA,
+    });
+    const w = await client.fetch();
+    expect(w.observation?.at).toEqual(new Date('2026-12-09T00:45:00Z'));
   });
 });

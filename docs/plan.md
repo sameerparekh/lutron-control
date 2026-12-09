@@ -37,7 +37,7 @@ One pure function: `decide(inputs, state, now) → action`.
 | Look-ahead | 3 h | deflating takes minutes; 12 h would keep the display dark most winter days |
 | On: gust < / sustained < | 15 / 10 mph | hysteresis, so it doesn't flap |
 | On: minimum time off | 60 min | |
-| On: only if the server turned it off, and inside the schedule window | — | never fight the Lutron schedule (owner's words: "on at 1 hr before sunrise and off at 10p"; sunset is probably meant, to confirm) |
+| On: only if the server turned it off, and inside the schedule window | — | never fight the Lutron schedule (confirmed by the owner 2026-12-09: on 1 hour before **sunrise**, off at 22:00 Mountain time) |
 | Schedule turns it on during a wind hold | turn it off again | |
 | Weather stale for | 180 min → off | fail safe; must not exceed the look-ahead, and polling must be faster (enforced in `server/src/config.ts`) |
 | `DRY_RUN` | true until go-live | logged, shown on the status page |
