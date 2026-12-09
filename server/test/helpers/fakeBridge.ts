@@ -31,6 +31,11 @@ export class FakeBridge {
   constructor(private readonly certs: TestCerts) {}
 
   async start(): Promise<number> {
+    return this.startOn(0);
+  }
+
+  /** Listens on a given port (0 = any), so a test can restart "the same" bridge. */
+  async startOn(port: number): Promise<number> {
     this.server = createServer(
       {
         cert: this.certs.serverCert,
@@ -41,7 +46,7 @@ export class FakeBridge {
       },
       (socket) => this.accept(socket),
     );
-    await new Promise<void>((r) => this.server!.listen(0, '127.0.0.1', r));
+    await new Promise<void>((r) => this.server!.listen(port, '127.0.0.1', r));
     return (this.server.address() as AddressInfo).port;
   }
 
