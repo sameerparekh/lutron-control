@@ -258,4 +258,37 @@ describe('measured wind when the latest KBDU report has no wind value', () => {
     const w = await client.fetch();
     expect(w.measured).toMatchObject({ sustainedMph: null, gustMph: null });
   });
+
+  it('keeps a latest report that has a gust but no sustained wind, and asks for nothing more', async () => {
+    // From the recorded 01:35Z report, with its wind moved to the gust field: some stations
+    // report a gust while the sustained value is still pending QC.
+    const r = recent.features[0]! as unknown as {
+      properties: { windSpeed: { value: number | null }; windGust: { value: number | null } };
+    };
+    const gustOnly = structuredClone(r);
+    gustOnly.properties.windGust.value = 40;
+    gustOnly.properties.windSpeed.value = null;
+    const requests: string[] = [];
+    const fetch: Fetch = async (url) => {
+      requests.push(url);
+      if (/\/observations\/latest$/.test(url)) return new Response(JSON.stringify(gustOnly));
+      const name = /\/points\//.test(url)
+        ? 'nws-points.json'
+        : /\/gridpoints\//.test(url)
+          ? 'nws-gridpoints.json'
+          : /\/alerts\/active\?point=/.test(url)
+            ? 'nws-alerts-active.json'
+            : null;
+      return name ? new Response(rec(name)) : new Response('unavailable', { status: 503 });
+    };
+    const client = createWeatherClient({
+      fetch,
+      clock: new TestClock('2026-12-09T02:14:00Z'),
+      ...BASE,
+    });
+    const w = await client.fetch();
+    expect(w.measured?.gustMph).toBeCloseTo(40 / 1.609344, 2);
+    expect(w.measured?.sustainedMph).toBeNull();
+    expect(requests.some((u) => u.includes('observations?limit='))).toBe(false);
+  });
 });
