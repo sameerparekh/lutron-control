@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import { ConfigError, loadConfig } from '../src/config.js';
+
+const REQUIRED = {
+  LUTRON_BRIDGE_HOST: '192.168.1.20',
+  LUTRON_CERT_DIR: '/run/lutron-certs',
+  LUTRON_ZONE_NAME: 'Garage Outdoor',
+  LATITUDE: '40.015',
+  LONGITUDE: '-105.2705',
+  NWS_USER_AGENT: 'lutron-control (github.com/sameerparekh/lutron-control)',
+};
+
+function problemsOf(env: Record<string, string | undefined>): string {
+  try {
+    loadConfig(env);
+  } catch (e) {
+    expect(e).toBeInstanceOf(ConfigError);
+    return (e as ConfigError).problems.join('\n');
+  }
+  return expect.fail('expected a ConfigError');
+}
+
+describe('loadConfig', () => {
+  it('reports every missing required value at once', () => {
+    const problems = problemsOf({});
+    for (const key of Object.keys(REQUIRED)) expect(problems).toContain(key);
+  });
+
+  it('applies the conservative wind defaults from docs/plan.md', () => {
+    const c = loadConfig(REQUIRED);
+    expect(c.wind).toEqual({
+      offGustMph: 20,
+      offSustainedMph: 15,
+      onGustMph: 15,
+      onSustainedMph: 10,
+      lookaheadMinutes: 180,
+      minOffMinutes: 60,
+      staleFailsafeMinutes: 180,
+      pollMinutes: 15,
+    });
+  });
+
+  it('defaults to dry-run, and only an explicit DRY_RUN=false turns it off', () => {
+    expect(loadConfig(REQUIRED).dryRun).toBe(true);
+    expect(loadConfig({ ...REQUIRED, DRY_RUN: 'false' }).dryRun).toBe(false);
+    expect(problemsOf({ ...REQUIRED, DRY_RUN: 'no' })).toContain('DRY_RUN');
+  });
+
+  it('rejects restore thresholds that are not below the shutoff thresholds', () => {
+    const problems = problemsOf({
+      ...REQUIRED,
+      WIND_ON_GUST_MPH: '20',
+      WIND_ON_SUSTAINED_MPH: '16',
+    });
+    expect(problems).toContain('WIND_ON_GUST_MPH');
+    expect(problems).toContain('WIND_ON_SUSTAINED_MPH');
+  });
+
+  it('rejects coordinates out of range', () => {
+    const problems = problemsOf({ ...REQUIRED, LATITUDE: '91', LONGITUDE: 'east' });
+    expect(problems).toContain('LATITUDE');
+    expect(problems).toContain('LONGITUDE');
+  });
+
+  it('binds all interfaces on 8080 by default', () => {
+    const c = loadConfig(REQUIRED);
+    expect(c.host).toBe('0.0.0.0');
+    expect(c.port).toBe(8080);
+  });
+
+  it('rejects blank coordinates instead of reading them as 0', () => {
+    const problems = problemsOf({ ...REQUIRED, LATITUDE: '', LONGITUDE: ' ' });
+    expect(problems).toContain('LATITUDE');
+    expect(problems).toContain('LONGITUDE');
+  });
+
+  it('reports threshold-order problems together with other invalid values', () => {
+    const problems = problemsOf({ ...REQUIRED, PORT: 'abc', WIND_ON_GUST_MPH: '30' });
+    expect(problems).toContain('PORT');
+    expect(problems).toContain('WIND_ON_GUST_MPH');
+  });
+
+  it('requires poll < stale failsafe <= look-ahead, so the forecast always covers a stale gap', () => {
+    const tooStale = problemsOf({
+      ...REQUIRED,
+      WEATHER_STALE_FAILSAFE_MINUTES: '1440',
+      WIND_LOOKAHEAD_MINUTES: '60',
+    });
+    expect(tooStale).toContain('WEATHER_STALE_FAILSAFE_MINUTES');
+    const slowPoll = problemsOf({ ...REQUIRED, WEATHER_POLL_MINUTES: '180' });
+    expect(slowPoll).toContain('WEATHER_POLL_MINUTES');
+  });
+});

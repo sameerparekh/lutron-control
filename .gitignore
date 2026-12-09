@@ -1,0 +1,17 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.DS_Store
+.claude/worktrees/
+.pr-body.md
+
+# LEAP pairing material can control the whole house (docs/process/secrets.md).
+*.crt
+*.key
+*.pem
+certs/
+!server/test/fixtures/**
