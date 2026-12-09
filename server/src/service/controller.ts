@@ -81,6 +81,8 @@ export interface Status {
     sustainedOver: boolean;
   }[];
   schedule: { open: boolean; opensAt: string; closesAt: string };
+  /** Why state can't be saved across restarts (STATE_DIR), or null when it can. */
+  stateError: string | null;
   /** Decisions that sent a command or changed the assessment, newest first. */
   log: LogEntry[];
 }
@@ -110,6 +112,7 @@ export const LOG_SIZE = 200;
 /** Hours of forecast the status shows. Display only; decide() uses WIND_LOOKAHEAD_MINUTES. */
 export const FORECAST_HOURS = 12;
 const MINUTE = 60_000;
+const sameHold = (a: Hold | null, b: Hold | null) => a?.since.getTime() === b?.since.getTime();
 const HOUR = 60 * MINUTE;
 const iso = (d: Date) => d.toISOString();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -209,10 +212,10 @@ export function createController({
       outletOn,
       hold,
       windowOpen: window.open,
+      windowOpenedAt: window.open ? window.opensAt : null,
       wind: config.wind,
     });
-    if (decision.hold?.since.getTime() !== hold?.since.getTime())
-      store.save({ hold: decision.hold });
+    if (!sameHold(decision.hold, hold)) store.save({ hold: decision.hold });
     hold = decision.hold;
     let sent = false;
     let error: string | null = null;
@@ -356,6 +359,7 @@ export function createController({
           opensAt: iso(window.opensAt),
           closesAt: iso(window.closesAt),
         },
+        stateError: store.error(),
         log: [...log],
       };
     },

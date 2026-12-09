@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Logger } from './controller.js';
@@ -12,6 +12,8 @@ export interface PersistedState {
 export interface StateStore {
   load(): PersistedState;
   save(state: PersistedState): void;
+  /** Why the last write (or the startup probe) failed, or null; shown on the status page. */
+  error(): string | null;
 }
 
 const FILE = 'state.json';
@@ -19,43 +21,67 @@ const Saved = z.object({
   hold: z.object({ since: z.string().datetime() }).nullable(),
 });
 const EMPTY: PersistedState = { hold: null };
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
  * State in `<dir>/state.json`, written atomically (temp file + rename). An unreadable file is
  * logged and treated as no hold: the safe direction, since without a hold the server never turns
- * on an outlet. A failed save is logged, not thrown, so persistence can't stop a shutoff.
+ * on an outlet. Nothing here throws: persistence must never stop a shutoff. The directory is
+ * probed at creation, so an unwritable one is reported at boot, not at the first hold.
  */
 export function createFileStateStore(dir: string, logger: Logger): StateStore {
   const path = join(dir, FILE);
+  let lastError: string | null = null;
+
+  const write = (name: string, body: string) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${name}.tmp`), body);
+    renameSync(join(dir, `${name}.tmp`), join(dir, name));
+  };
+  const fail = (e: unknown, what: string) => {
+    lastError = `cannot save state in ${dir}: ${message(e)}`;
+    logger.error({ err: e }, `${what}: ${lastError}; holds will not survive a restart`);
+  };
+
+  try {
+    write('.probe', 'ok\n');
+    rmSync(join(dir, '.probe'), { force: true });
+  } catch (e) {
+    fail(e, 'state directory check failed');
+  }
+
+  const unreadable = (e: unknown): PersistedState => {
+    logger.warn({ err: e }, `state file ${path} unreadable; starting without a hold`);
+    return EMPTY;
+  };
+
   return {
     load() {
       let text: string;
       try {
         text = readFileSync(path, 'utf8');
       } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return EMPTY;
-        logger.warn({ err: e }, `state file ${path} unreadable; starting without a hold`);
-        return EMPTY;
+        return (e as NodeJS.ErrnoException).code === 'ENOENT' ? EMPTY : unreadable(e);
       }
       try {
         const saved = Saved.parse(JSON.parse(text));
         return { hold: saved.hold ? { since: new Date(saved.hold.since) } : null };
       } catch (e) {
-        logger.warn({ err: e }, `state file ${path} unreadable; starting without a hold`);
-        return EMPTY;
+        return unreadable(e);
       }
     },
     save(state) {
       try {
-        mkdirSync(dir, { recursive: true });
-        const body = JSON.stringify({
-          hold: state.hold ? { since: state.hold.since.toISOString() } : null,
-        });
-        writeFileSync(`${path}.tmp`, body + '\n');
-        renameSync(`${path}.tmp`, path);
+        write(
+          FILE,
+          JSON.stringify({ hold: state.hold ? { since: state.hold.since.toISOString() } : null }) +
+            '\n',
+        );
+        lastError = null;
       } catch (e) {
-        logger.error({ err: e }, `could not save state to ${path}: ${(e as Error).message}`);
+        fail(e, 'saving state failed');
       }
     },
+    error: () => lastError,
   };
 }

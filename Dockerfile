@@ -18,7 +18,9 @@ COPY --from=build /app/server/dist server/dist
 WORKDIR /app/server
 # The hold survives restarts here (config: STATE_DIR); compose.yaml mounts a host directory.
 ENV STATE_DIR=/data
-RUN mkdir -p /data && chown node:node /data
+# World-writable: the container runs as the certificates' owner (compose.yaml: user), whose uid
+# may not be node's. compose.yaml mounts ./state over it; this is only the no-mount fallback.
+RUN mkdir -p /data && chmod 1777 /data
 USER node
 EXPOSE 8080
 CMD ["node", "dist/main.js"]
