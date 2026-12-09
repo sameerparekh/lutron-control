@@ -9,6 +9,7 @@ const REQUIRED = {
   LONGITUDE: '-105.2705',
   NWS_OBSERVATION_STATION: 'KBDU',
   NWS_USER_AGENT: 'lutron-control (github.com/sameerparekh/lutron-control)',
+  STATE_DIR: '/var/lib/lutron-control',
 };
 
 function problemsOf(env: Record<string, string | undefined>): string {
@@ -177,5 +178,13 @@ describe('Lutron connection config', () => {
     expect(problemsOf({ ...REQUIRED, LUTRON_REQUEST_TIMEOUT_SECONDS: '61' })).toContain(
       'LUTRON_REQUEST_TIMEOUT_SECONDS',
     );
+  });
+});
+
+describe('state directory', () => {
+  it('is required and passed through', () => {
+    expect(loadConfig(REQUIRED).stateDir).toBe('/var/lib/lutron-control');
+    const { STATE_DIR: _omit, ...without } = REQUIRED;
+    expect(problemsOf(without)).toContain('STATE_DIR');
   });
 });
