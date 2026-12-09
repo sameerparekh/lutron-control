@@ -24,6 +24,8 @@ export interface LeapOutletDeps {
   logger: Logger;
   /** The bridge reported the outlet's state: after our command, the schedule, the app or a Pico. */
   onChange: (on: boolean) => void;
+  /** A connection reopened after a drop; pushes sent while it was down were missed. */
+  onConnect?: () => void;
 }
 
 /**
@@ -35,6 +37,7 @@ export function createLeapOutlet(deps: LeapOutletDeps): Outlet {
   let zone: Zone | null = null;
   let connecting: Promise<{ conn: LeapConnection; zone: Zone }> | undefined;
   let closed = false;
+  let everConnected = false;
 
   async function open(): Promise<{ conn: LeapConnection; zone: Zone }> {
     const c = await LeapConnection.connect(deps.bridgeHost, deps.bridgePort, deps.tls, {
@@ -61,6 +64,9 @@ export function createLeapOutlet(deps: LeapOutletDeps): Outlet {
           { zone: z },
           `connected to Lutron bridge; outlet is zone ${z.id} "${z.name}"`,
         );
+        // Only a reconnection can have missed pushes; the first connection has nothing to catch up on.
+        if (everConnected) deps.onConnect?.();
+        everConnected = true;
       }
       return { conn: c, zone: z };
     } catch (e) {

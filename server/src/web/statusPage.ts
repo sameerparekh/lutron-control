@@ -37,7 +37,7 @@ export const STATUS_PAGE = `<!doctype html>
 <h2>Wind vs thresholds</h2>
 <div id="wind"></div>
 
-<h2>Next 12 hours (forecast max per hour, mph)</h2>
+<h2>Coming hours (forecast max per hour, mph)</h2>
 <table><thead><tr><th>Hour</th><th class="num">Gust</th><th class="num">Sustained</th></tr></thead><tbody id="forecast"></tbody></table>
 
 <h2>Schedule and data</h2>
@@ -73,18 +73,19 @@ function render(s) {
 
   const t = s.thresholds;
   const d = s.decision || {};
-  const cls = (v, lim) => (v !== null && v !== undefined && v >= lim ? 'over' : '');
+  // Whether a value reaches a shutoff threshold comes from the server (gustOver / sustainedOver).
+  const cls = (over) => (over ? 'over' : '');
   $('wind').innerHTML =
     '<table><tr><th></th><th class="num">Now considered</th><th class="num">Off at</th><th class="num">Back on below</th></tr>' +
-    '<tr><td>Gust</td><td class="num ' + cls(d.gustMph, t.offGustMph) + '">' + mph(d.gustMph) + '</td><td class="num">' + t.offGustMph + '</td><td class="num">' + t.onGustMph + '</td></tr>' +
-    '<tr><td>Sustained</td><td class="num ' + cls(d.sustainedMph, t.offSustainedMph) + '">' + mph(d.sustainedMph) + '</td><td class="num">' + t.offSustainedMph + '</td><td class="num">' + t.onSustainedMph + '</td></tr></table>' +
+    '<tr><td>Gust</td><td class="num ' + cls(d.gustOver) + '">' + mph(d.gustMph) + '</td><td class="num">' + t.offGustMph + '</td><td class="num">' + t.onGustMph + '</td></tr>' +
+    '<tr><td>Sustained</td><td class="num ' + cls(d.sustainedOver) + '">' + mph(d.sustainedMph) + '</td><td class="num">' + t.offSustainedMph + '</td><td class="num">' + t.onSustainedMph + '</td></tr></table>' +
     '<p class="muted">Looks ' + t.lookaheadMinutes + ' min ahead; stays off at least ' + t.minOffMinutes + ' min. Assessment: <strong>' + esc(d.assessment || '—') + '</strong></p>' +
     (s.weather.alerts && s.weather.alerts.length
       ? '<p class="over">NWS: ' + s.weather.alerts.map((a) => esc(a.event) + ' ' + time(a.onset) + ' – ' + time(a.ends)).join('; ') + '</p>'
       : '<p class="muted">NWS wind alerts: ' + (s.weather.alerts === null ? 'unknown' : 'none') + '</p>');
 
   $('forecast').innerHTML = s.forecast
-    .map((f) => '<tr><td>' + time(f.start) + '</td><td class="num ' + cls(f.gustMph, t.offGustMph) + '">' + mph(f.gustMph) + '</td><td class="num ' + cls(f.sustainedMph, t.offSustainedMph) + '">' + mph(f.sustainedMph) + '</td></tr>')
+    .map((f) => '<tr><td>' + time(f.start) + '</td><td class="num ' + cls(f.gustOver) + '">' + mph(f.gustMph) + '</td><td class="num ' + cls(f.sustainedOver) + '">' + mph(f.sustainedMph) + '</td></tr>')
     .join('');
 
   const m = s.weather.measured;

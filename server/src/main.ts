@@ -1,14 +1,12 @@
 import { buildApp } from './app.js';
 import { liveClock } from './clock.js';
-import { ConfigError, loadConfig } from './config.js';
+import { loadConfig } from './config.js';
 import { loadLeapTls } from './lutron/certs.js';
 import { createLeapOutlet, UnknownZoneError } from './lutron/outlet.js';
 import { createController, type Controller } from './service/controller.js';
 import { createWeatherClient } from './weather/client.js';
 
 const MINUTE = 60_000;
-/** How often to reopen a dropped bridge connection, so zone pushes keep arriving between polls. */
-const RECONNECT_CHECK_MS = MINUTE;
 
 async function main(): Promise<void> {
   let config;
@@ -17,7 +15,8 @@ async function main(): Promise<void> {
     config = loadConfig(process.env);
     tls = loadLeapTls(config.lutron.certDir);
   } catch (e) {
-    console.error(e instanceof ConfigError || e instanceof Error ? e.message : e);
+    // ConfigError is an Error; its message lists every problem.
+    console.error(e instanceof Error ? e.message : e);
     process.exit(1);
   }
 
@@ -36,6 +35,7 @@ async function main(): Promise<void> {
     tls,
     logger,
     onChange: (on) => ref.controller?.outletChanged(on),
+    onConnect: () => ref.controller?.outletReconnected(),
   });
   const weather = createWeatherClient({
     fetch: (url, init) => fetch(url, init),
@@ -74,7 +74,7 @@ async function main(): Promise<void> {
     outlet
       .connect()
       .catch((e: unknown) => logger.warn({ err: e }, 'Lutron bridge still unreachable'));
-  }, RECONNECT_CHECK_MS);
+  }, config.lutron.reconnectCheckMs);
 
   const stop = () => {
     clearInterval(poll);

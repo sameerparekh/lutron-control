@@ -1,7 +1,14 @@
 import type { Clock } from '../clock.js';
 import type { Config, WindConfig } from '../config.js';
 import type { Outlet } from '../lutron/outlet.js';
-import { decide, type Assessment, type Decision, type Hold } from '../rules/decide.js';
+import {
+  decide,
+  gustOver,
+  sustainedOver,
+  type Assessment,
+  type Decision,
+  type Hold,
+} from '../rules/decide.js';
 import { scheduleWindow } from '../rules/schedule.js';
 import type { WindSnapshot } from '../weather/client.js';
 import { maxInWindow } from '../weather/units.js';
@@ -13,7 +20,7 @@ export interface Logger {
   error(obj: object, msg: string): void;
 }
 
-export type Trigger = 'poll' | 'outlet-change';
+export type Trigger = 'poll' | 'outlet-change' | 'reconnect';
 
 export interface LogEntry {
   at: string;
@@ -44,6 +51,9 @@ export interface Status {
     command: Decision['command'];
     gustMph: number | null;
     sustainedMph: number | null;
+    /** At or above the shutoff thresholds (rules/decide.ts gustOver / sustainedOver). */
+    gustOver: boolean;
+    sustainedOver: boolean;
     reasons: string[];
     hold: { since: string } | null;
   } | null;
@@ -57,8 +67,14 @@ export interface Status {
     measured: { at: string; sustainedMph: number | null; gustMph: number | null } | null;
     alerts: { event: string; onset: string; ends: string }[] | null;
   };
-  /** Hourly maxima for the next 12 hours, from the current hour. */
-  forecast: { start: string; gustMph: number | null; sustainedMph: number | null }[];
+  /** Hourly maxima for the next FORECAST_HOURS hours, from the current hour. */
+  forecast: {
+    start: string;
+    gustMph: number | null;
+    sustainedMph: number | null;
+    gustOver: boolean;
+    sustainedOver: boolean;
+  }[];
   schedule: { open: boolean; opensAt: string; closesAt: string };
   /** Decisions that sent a command or changed the assessment, newest first. */
   log: LogEntry[];
@@ -69,6 +85,8 @@ export interface Controller {
   tick(): Promise<void>;
   /** The bridge reported the outlet's state; re-decide on the wind already known. */
   outletChanged(on: boolean): void;
+  /** The bridge connection (re)opened: read the outlet and re-decide, since pushes were missed. */
+  outletReconnected(): void;
   status(): Status;
 }
 
@@ -80,7 +98,10 @@ export interface ControllerDeps {
   logger: Logger;
 }
 
-const LOG_SIZE = 200;
+/** Decision log entries kept in memory (lost on restart; docs/plan.md milestone 5). */
+export const LOG_SIZE = 200;
+/** Hours of forecast the status shows. Display only; decide() uses WIND_LOOKAHEAD_MINUTES. */
+export const FORECAST_HOURS = 12;
 const HOUR = 3_600_000;
 const iso = (d: Date) => d.toISOString();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -113,7 +134,8 @@ export function createController({
   };
 
   function noteOutlet(on: boolean) {
-    if (on !== outletOn) {
+    // The first reading after boot is not a change anyone made.
+    if (outletOn !== null && on !== outletOn) {
       lastChange = { on, at: iso(clock.now()), by: expecting === on ? 'server' : 'other' };
     }
     if (expecting === on) expecting = null;
@@ -199,13 +221,17 @@ export function createController({
 
   function forecast(now: Date): Status['forecast'] {
     const start = Math.floor(now.getTime() / HOUR) * HOUR;
-    return Array.from({ length: 12 }, (_, i) => {
+    return Array.from({ length: FORECAST_HOURS }, (_, i) => {
       const from = new Date(start + i * HOUR);
       const to = new Date(start + (i + 1) * HOUR);
+      const gustMph = snapshot ? maxInWindow(snapshot.gust, from, to) : null;
+      const sustainedMph = snapshot ? maxInWindow(snapshot.sustained, from, to) : null;
       return {
         start: iso(from),
-        gustMph: snapshot ? maxInWindow(snapshot.gust, from, to) : null,
-        sustainedMph: snapshot ? maxInWindow(snapshot.sustained, from, to) : null,
+        gustMph,
+        sustainedMph,
+        gustOver: gustOver(gustMph, config.wind),
+        sustainedOver: sustainedOver(sustainedMph, config.wind),
       };
     });
   }
@@ -222,6 +248,15 @@ export function createController({
       void serial(async () => {
         noteOutlet(on);
         await evaluate('outlet-change');
+      });
+    },
+
+    outletReconnected: () => {
+      void serial(async () => {
+        await readOutlet();
+        // Before the first weather attempt (boot), there is nothing to judge yet: the first
+        // poll follows at once. Deciding now would fail safe and switch off for no reason.
+        if (lastAttemptAt !== null) await evaluate('reconnect');
       });
     },
 
@@ -247,6 +282,8 @@ export function createController({
                 command: d.command,
                 gustMph: d.gustMph,
                 sustainedMph: d.sustainedMph,
+                gustOver: gustOver(d.gustMph, config.wind),
+                sustainedOver: sustainedOver(d.sustainedMph, config.wind),
                 reasons: d.reasons,
                 hold: d.hold ? { since: iso(d.hold.since) } : null,
               }

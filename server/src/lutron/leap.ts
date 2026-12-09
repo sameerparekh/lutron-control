@@ -123,6 +123,9 @@ export class LeapConnection extends EventEmitter<LeapConnectionEvents> {
       const onAbort = () => {
         this.pending.delete(tag);
         reject(new Error(`LEAP ${type} ${url} timed out`));
+        // A bridge that stops answering is treated as gone: drop the connection so the next
+        // use reconnects instead of queueing behind a dead socket.
+        this.close();
       };
       signal.addEventListener('abort', onAbort, { once: true });
       this.pending.set(tag, {

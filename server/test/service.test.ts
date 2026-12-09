@@ -216,7 +216,7 @@ describe('service loop', () => {
     await controller.tick();
     const port = await bridge.port();
     await bridge.stop();
-    await expect.poll(() => logs.some((l) => /connection closed/.test(l.msg))).toBe(true);
+    await expect.poll(() => logs.some((l) => /reconnecting on next use/.test(l.msg))).toBe(true);
     bridge = new FakeBridge(certs);
     bridge.levels.set(ZONE, 100);
     await bridge.startOn(port);
@@ -235,7 +235,7 @@ describe('service loop', () => {
     await controller.tick();
     const port = await bridge.port();
     await bridge.stop();
-    await expect.poll(() => logs.some((l) => /connection closed/.test(l.msg))).toBe(true);
+    await expect.poll(() => logs.some((l) => /reconnecting on next use/.test(l.msg))).toBe(true);
     // While we were disconnected, the schedule turned the outlet on.
     bridge = new FakeBridge(certs);
     bridge.levels.set(ZONE, 100);
