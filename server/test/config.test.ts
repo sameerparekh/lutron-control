@@ -60,6 +60,26 @@ describe('loadConfig', () => {
     expect(problems).toContain('WEATHER_REQUEST_TIMEOUT_SECONDS');
   });
 
+  it("mirrors the owner's Lutron schedule by default: on 1 h before sunrise, off 22:00 Denver", () => {
+    expect(loadConfig(REQUIRED).schedule).toEqual({
+      timeZone: 'America/Denver',
+      onSunriseOffsetMinutes: -60,
+      offLocalTime: { hour: 22, minute: 0 },
+      latitude: 40.015,
+      longitude: -105.2705,
+    });
+  });
+
+  it('rejects an unknown time zone and a malformed off time', () => {
+    const problems = problemsOf({
+      ...REQUIRED,
+      SCHEDULE_TIME_ZONE: 'Mars/Olympus',
+      SCHEDULE_OFF_LOCAL_TIME: '25:00',
+    });
+    expect(problems).toContain('SCHEDULE_TIME_ZONE');
+    expect(problems).toContain('SCHEDULE_OFF_LOCAL_TIME');
+  });
+
   it('rejects a station id that is not an ICAO-style 4-character id', () => {
     expect(problemsOf({ ...REQUIRED, NWS_OBSERVATION_STATION: 'Boulder' })).toContain(
       'NWS_OBSERVATION_STATION',
