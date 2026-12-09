@@ -274,7 +274,7 @@ export function createController({
       snapshot,
       outletOn,
       hold,
-      windowOpen: window.open,
+      windowOpen: scheduleReadAt === null ? null : window.open,
       windowOpenedAt: window.open ? window.opensAt : null,
       wind: config.wind,
     });
