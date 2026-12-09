@@ -19,8 +19,9 @@ get "https://api.weather.gov/alerts/active?point=${LAT},${LON}" > "${OUT}/nws-al
 get "${stations_url}" | jq '{features: [.features[:5][] | {properties: {stationIdentifier: .properties.stationIdentifier, name: .properties.name}}]}' > "${OUT}/nws-stations.json"
 get "https://api.weather.gov/stations/KBDU/observations/latest" > "${OUT}/nws-kbdu-latest.json"
 curl -fsS --retry 3 "https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&hourly=wind_speed_10m,wind_gusts_10m&current=wind_speed_10m,wind_gusts_10m&wind_speed_unit=mph&forecast_days=2&timezone=UTC" > "${OUT}/open-meteo.json"
-# A wind alert is rare on any given day, so also keep a recent one from the archive as a shape sample.
-get "https://api.weather.gov/alerts?area=CO&event=High%20Wind%20Warning&limit=1" > "${OUT}/nws-alerts-high-wind-sample.json" || true
+# Boulder rarely has a wind alert on the day we record, so also keep the nationwide active wind
+# alerts as a shape sample of a non-empty response.
+get "https://api.weather.gov/alerts/active?event=Wind%20Advisory,High%20Wind%20Warning,High%20Wind%20Watch" > "${OUT}/nws-alerts-wind-sample.json"
 
 echo "Recorded into ${OUT}:"
 ls -l "${OUT}"

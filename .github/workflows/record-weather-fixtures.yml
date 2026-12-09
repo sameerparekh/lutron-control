@@ -16,7 +16,10 @@ permissions:
 jobs:
   record:
     # Pushing back needs a same-repo branch; fork PRs can't be written to.
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    # Never re-run on the bot's own fixture commit.
+    if: >-
+      github.actor != 'github-actions[bot]' && (github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
