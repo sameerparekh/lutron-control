@@ -68,6 +68,7 @@ const EnvSchema = z.object({
   WIND_MEASURED_MAX_AGE_MINUTES: minutes(90),
   /** A forecast issued longer ago than this counts as stale data, even if the fetch succeeded. */
   WEATHER_FORECAST_MAX_AGE_MINUTES: minutes(720),
+<<<<<<< HEAD
   /**
    * The owner's Lutron app program, mirrored so the server never turns the outlet on outside it
    * (docs/plan.md). Defaults are the program confirmed on 2026-12-09.
@@ -83,6 +84,8 @@ const EnvSchema = z.object({
     .string()
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM, 24-hour')
     .default('22:00'),
+=======
+>>>>>>> origin/main
   HOST: z.string().min(1).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
@@ -190,6 +193,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       pollMinutes: e.WEATHER_POLL_MINUTES,
       measuredMaxAgeMinutes: e.WIND_MEASURED_MAX_AGE_MINUTES,
       forecastMaxAgeMinutes: e.WEATHER_FORECAST_MAX_AGE_MINUTES,
+<<<<<<< HEAD
     },
     schedule: {
       timeZone: e.SCHEDULE_TIME_ZONE,
@@ -200,6 +204,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       },
       latitude: e.LATITUDE,
       longitude: e.LONGITUDE,
+=======
+>>>>>>> origin/main
     },
     host: e.HOST,
     port: e.PORT,
