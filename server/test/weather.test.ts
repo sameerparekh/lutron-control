@@ -53,6 +53,30 @@ describe('parseNwsGrid', () => {
     expect(g.sustained[0]!.end).toEqual(new Date('2026-12-09T15:00:00Z'));
   });
 
+  it('rejects a zero-length duration', () => {
+    const g = (validTime: string) => ({
+      properties: {
+        updateTime: '2026-12-08T18:45:56+00:00',
+        windSpeed: { uom: 'wmoUnit:km_h-1', values: [{ validTime, value: 10 }] },
+        windGust: { uom: 'wmoUnit:km_h-1', values: [] },
+      },
+    });
+    expect(() => parseNwsGrid(g('2026-12-08T12:00:00+00:00/PT'))).toThrow(/validTime/);
+    expect(() => parseNwsGrid(g('2026-12-08T12:00:00+00:00/P'))).toThrow(/validTime/);
+  });
+
+  it('rejects a malformed updateTime', () => {
+    expect(() =>
+      parseNwsGrid({
+        properties: {
+          updateTime: 'yesterday',
+          windSpeed: { uom: 'wmoUnit:km_h-1', values: [] },
+          windGust: { uom: 'wmoUnit:km_h-1', values: [] },
+        },
+      }),
+    ).toThrow();
+  });
+
   it('rejects a response without wind series', () => {
     expect(() => parseNwsGrid({ properties: {} })).toThrow();
   });
@@ -69,6 +93,25 @@ describe('maxInWindow', () => {
       new Date('2026-12-08T15:30:00Z'),
     );
     expect(max).toBeCloseTo(20.372 / 1.609344, 3);
+  });
+
+  it('returns null when the periods leave part of the window uncovered', () => {
+    // The gust series is recorded only through 2026-12-16; a gap must not read as calm.
+    const last = grid.gust[grid.gust.length - 1]!;
+    expect(
+      maxInWindow(
+        grid.gust,
+        new Date(last.end.getTime() - 3_600_000),
+        new Date(last.end.getTime() + 3_600_000),
+      ),
+    ).toBeNull();
+    const hole = [
+      { start: new Date('2026-12-09T00:00Z'), end: new Date('2026-12-09T01:00Z'), mph: 5 },
+      { start: new Date('2026-12-09T02:00Z'), end: new Date('2026-12-09T03:00Z'), mph: 5 },
+    ];
+    expect(
+      maxInWindow(hole, new Date('2026-12-09T00:00Z'), new Date('2026-12-09T03:00Z')),
+    ).toBeNull();
   });
 
   it('returns null when nothing covers the window', () => {
@@ -146,6 +189,50 @@ describe('parseNwsAlerts', () => {
       ],
     });
     expect(alerts.map((a) => a.event)).toEqual(['High Wind Warning']);
+  });
+
+  it('uses effective and expires when onset and ends are missing', () => {
+    const [a] = parseNwsAlerts({
+      features: [
+        {
+          properties: {
+            event: 'High Wind Warning',
+            status: 'Actual',
+            messageType: 'Alert',
+            onset: null,
+            effective: '2026-12-09T03:00:00-07:00',
+            ends: null,
+            expires: '2026-12-09T15:00:00-07:00',
+          },
+        },
+      ],
+    });
+    expect(a).toEqual({
+      event: 'High Wind Warning',
+      onset: new Date('2026-12-09T10:00:00Z'),
+      ends: new Date('2026-12-09T22:00:00Z'),
+    });
+  });
+
+  it('rejects a wind alert with no time span or a malformed time', () => {
+    const alert = (props: Record<string, unknown>) => ({
+      features: [
+        {
+          properties: {
+            event: 'High Wind Warning',
+            status: 'Actual',
+            messageType: 'Alert',
+            ...props,
+          },
+        },
+      ],
+    });
+    expect(() => parseNwsAlerts(alert({ onset: '2026-12-09T03:00:00-07:00' }))).toThrow(
+      /time span/,
+    );
+    expect(() =>
+      parseNwsAlerts(alert({ onset: '2026-12-09T03:00:00-07:00', ends: 'tomorrow' })),
+    ).toThrow();
   });
 });
 

@@ -46,13 +46,35 @@ describe('weather client', () => {
     expect(w.gust).toHaveLength(127);
     expect(w.observation?.at).toEqual(new Date('2026-12-09T00:15:00Z'));
     expect(w.alerts).toEqual([]);
+    // When NWS last issued the forecast, so a stale-but-answering source can be told apart.
+    expect(w.forecastIssuedAt).toEqual(new Date('2026-12-08T18:45:56Z'));
     const nws = net.requests.filter((r) => r.url.includes('api.weather.gov'));
     expect(nws.length).toBeGreaterThan(0);
     expect(nws.every((r) => r.userAgent === UA)).toBe(true);
   });
 
-  it('looks up the grid once and reuses it', async () => {
+  it('reuses the grid lookup for a day, then looks it up again', async () => {
+    const clock = new TestClock('2026-12-09T00:52:00Z');
     const net = fakeNetwork();
+    const client = createWeatherClient({
+      fetch: net.fetch,
+      clock,
+      location: LOCATION,
+      userAgent: UA,
+    });
+    const points = () => net.requests.filter((r) => r.url.includes('/points/')).length;
+    await client.fetch();
+    clock.advanceMs(23 * 3_600_000);
+    await client.fetch();
+    expect(points()).toBe(1);
+    clock.advanceMs(2 * 3_600_000);
+    await client.fetch();
+    expect(points()).toBe(2);
+  });
+
+  it('looks the grid up again after the grid fetch fails', async () => {
+    let gridDown = true;
+    const net = fakeNetwork((url) => gridDown && url.includes('/gridpoints/'));
     const client = createWeatherClient({
       fetch: net.fetch,
       clock: now,
@@ -60,8 +82,45 @@ describe('weather client', () => {
       userAgent: UA,
     });
     await client.fetch();
+    gridDown = false;
+    expect((await client.fetch()).source).toBe('nws');
+    expect(net.requests.filter((r) => r.url.includes('/points/'))).toHaveLength(2);
+  });
+
+  it('gives every request a timeout, so a hung call falls back instead of hanging', async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const net = fakeNetwork();
+    const client = createWeatherClient({
+      fetch: (url, init) => {
+        signals.push(init?.signal);
+        return net.fetch(url, init);
+      },
+      clock: now,
+      location: LOCATION,
+      userAgent: UA,
+    });
     await client.fetch();
-    expect(net.requests.filter((r) => r.url.includes('/points/'))).toHaveLength(1);
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every((s) => s instanceof AbortSignal)).toBe(true);
+  });
+
+  it('falls back when an NWS call never answers', async () => {
+    const net = fakeNetwork();
+    const client = createWeatherClient({
+      fetch: (url, init) =>
+        url.includes('/gridpoints/')
+          ? new Promise((_, reject) =>
+              init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+            )
+          : net.fetch(url, init),
+      clock: now,
+      location: LOCATION,
+      userAgent: UA,
+      requestTimeoutMs: 20,
+    });
+    const w = await client.fetch();
+    expect(w.source).toBe('open-meteo');
+    expect(w.forecastIssuedAt).toBeNull();
   });
 
   it('falls back to Open-Meteo when the NWS forecast fails, keeping the KBDU measurement', async () => {
