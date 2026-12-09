@@ -49,4 +49,14 @@ describe('scheduleWindow', () => {
     expect(w.closesAt).toEqual(new Date('2026-06-22T04:00:00Z'));
     expect(w.open).toBe(true);
   });
+
+  it('rolls over to the next calendar day on the night daylight saving starts', () => {
+    // Sat 2027-03-13 23:30 MST; DST starts Sun 2027-03-14 at 02:00. 24 real hours later is
+    // already Monday local time, so the next window must come from the calendar date.
+    const w = scheduleWindow(new Date('2027-03-14T06:30:00Z'), SCHEDULE);
+    expect(w.open).toBe(false);
+    expect(w.closesAt).toEqual(new Date('2027-03-15T04:00:00Z')); // Sun 22:00 MDT
+    expect(w.opensAt < w.closesAt).toBe(true);
+    expect(w.opensAt > new Date('2027-03-14T06:30:00Z')).toBe(true);
+  });
 });
