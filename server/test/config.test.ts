@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, loadConfig } from '../src/config.js';
+import { ConfigError, loadConfig, loadLutronConfig } from '../src/config.js';
 
 const REQUIRED = {
   LUTRON_BRIDGE_HOST: '192.168.1.20',
@@ -135,5 +135,45 @@ describe('loadConfig', () => {
     expect(tooStale).toContain('WEATHER_STALE_FAILSAFE_MINUTES');
     const slowPoll = problemsOf({ ...REQUIRED, WEATHER_POLL_MINUTES: '180' });
     expect(slowPoll).toContain('WEATHER_POLL_MINUTES');
+  });
+});
+
+describe('Lutron connection config', () => {
+  it('defaults to the LEAP port 8081 and a 10 s request timeout', () => {
+    expect(loadConfig(REQUIRED).lutron).toEqual({
+      bridgeHost: '192.168.1.20',
+      bridgePort: 8081,
+      certDir: '/run/lutron-certs',
+      zoneName: 'Garage Outdoor',
+      requestTimeoutMs: 10_000,
+    });
+  });
+
+  it('lets the zones CLI start with only the bridge address and certificates', () => {
+    expect(
+      loadLutronConfig({
+        LUTRON_BRIDGE_HOST: '192.168.1.20',
+        LUTRON_CERT_DIR: '/c',
+        LUTRON_BRIDGE_PORT: '9000',
+      }),
+    ).toEqual({
+      bridgeHost: '192.168.1.20',
+      bridgePort: 9000,
+      certDir: '/c',
+      requestTimeoutMs: 10_000,
+    });
+  });
+
+  it('lists every missing connection value at once for the zones CLI', () => {
+    expect(() => loadLutronConfig({})).toThrow(/LUTRON_BRIDGE_HOST[\s\S]*LUTRON_CERT_DIR/);
+  });
+
+  it('rejects a request timeout outside 1 to 60 seconds', () => {
+    expect(problemsOf({ ...REQUIRED, LUTRON_REQUEST_TIMEOUT_SECONDS: '0' })).toContain(
+      'LUTRON_REQUEST_TIMEOUT_SECONDS',
+    );
+    expect(problemsOf({ ...REQUIRED, LUTRON_REQUEST_TIMEOUT_SECONDS: '61' })).toContain(
+      'LUTRON_REQUEST_TIMEOUT_SECONDS',
+    );
   });
 });

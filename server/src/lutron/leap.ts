@@ -1,0 +1,172 @@
+import { EventEmitter } from 'node:events';
+import { connect as tlsConnect, type TLSSocket } from 'node:tls';
+
+/**
+ * A minimal LEAP client: JSON messages over mutually-authenticated TLS, one per CRLF-terminated
+ * line, with requests and responses paired by Header.ClientTag. Framing and verification follow
+ * pylutron-caseta's leap.py / smartbridge.py (Apache-2.0), which we do not depend on at runtime.
+ */
+
+export interface LeapTls {
+  /** The bridge's CA certificate, saved at pairing (bridge-ca.crt). */
+  ca: string;
+  /** Our client certificate and key, issued by the bridge at pairing. */
+  cert: string;
+  key: string;
+}
+
+export interface LeapOptions {
+  /** Per-request timeout (config: WEATHER_REQUEST_TIMEOUT_SECONDS is the weather twin). */
+  requestTimeoutMs: number;
+  /** Injected so tests fire timeouts by hand; defaults to AbortSignal.timeout. */
+  timeoutSignal?: (ms: number) => AbortSignal;
+}
+
+export interface LeapMessage {
+  CommuniqueType: string;
+  Header: {
+    Url?: string;
+    ClientTag?: string;
+    StatusCode?: string;
+    MessageBodyType?: string;
+  };
+  Body?: unknown;
+}
+
+export type LeapRequestType = 'ReadRequest' | 'CreateRequest' | 'UpdateRequest';
+
+interface Pending {
+  resolve: (m: LeapMessage) => void;
+  reject: (e: Error) => void;
+  cleanup: () => void;
+}
+
+export interface LeapConnectionEvents {
+  /** A message the bridge sent on its own, such as a zone status change. */
+  unsolicited: [LeapMessage];
+  close: [];
+}
+
+export class LeapConnection extends EventEmitter<LeapConnectionEvents> {
+  private readonly pending = new Map<string, Pending>();
+  private nextTag = 1;
+  private buffer = '';
+  private closed = false;
+  private readonly timeoutSignal: (ms: number) => AbortSignal;
+
+  private constructor(
+    private readonly socket: TLSSocket,
+    private readonly options: LeapOptions,
+  ) {
+    super();
+    this.timeoutSignal = options.timeoutSignal ?? ((ms) => AbortSignal.timeout(ms));
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk: string) => this.receive(chunk));
+    socket.on('error', (err) => this.shutdown(err));
+    socket.on('close', () => this.shutdown(new Error('LEAP connection closed')));
+  }
+
+  static connect(host: string, port: number, tls: LeapTls, options: LeapOptions): Promise<LeapConnection> {
+    return new Promise((resolve, reject) => {
+      const socket = tlsConnect({
+        host,
+        port,
+        ca: tls.ca,
+        cert: tls.cert,
+        key: tls.key,
+        // The bridge's certificate names neither its IP nor its hostname, so, like
+        // pylutron-caseta, verify only that it chains to the CA saved at pairing.
+        checkServerIdentity: () => undefined,
+        rejectUnauthorized: true,
+      });
+      const signal = (options.timeoutSignal ?? ((ms) => AbortSignal.timeout(ms)))(options.requestTimeoutMs);
+      const onAbort = () => {
+        socket.destroy();
+        reject(new Error(`LEAP connect to ${host}:${port} timed out`));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      const fail = (err: Error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      };
+      socket.once('error', fail);
+      socket.once('secureConnect', () => {
+        signal.removeEventListener('abort', onAbort);
+        socket.off('error', fail);
+        resolve(new LeapConnection(socket, options));
+      });
+    });
+  }
+
+  /** Sends a request; resolves with the response, rejects on a non-2xx status or a timeout. */
+  request(type: LeapRequestType, url: string, body?: unknown): Promise<LeapMessage> {
+    if (this.closed) return Promise.reject(new Error('LEAP connection closed'));
+    const tag = String(this.nextTag++);
+    return new Promise<LeapMessage>((resolve, reject) => {
+      const signal = this.timeoutSignal(this.options.requestTimeoutMs);
+      const onAbort = () => {
+        this.pending.delete(tag);
+        reject(new Error(`LEAP ${type} ${url} timed out`));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.pending.set(tag, {
+        resolve,
+        reject,
+        cleanup: () => signal.removeEventListener('abort', onAbort),
+      });
+      const msg: LeapMessage = {
+        CommuniqueType: type,
+        Header: { Url: url, ClientTag: tag },
+        ...(body === undefined ? {} : { Body: body }),
+      };
+      this.socket.write(JSON.stringify(msg) + '\r\n');
+    }).then((res) => {
+      const status = res.Header.StatusCode ?? '';
+      if (!/^2\d\d\b/.test(status) || res.CommuniqueType === 'ExceptionResponse') {
+        throw new Error(`LEAP ${type} ${url} answered ${status || res.CommuniqueType}`);
+      }
+      return res;
+    });
+  }
+
+  close(): void {
+    this.socket.destroy();
+  }
+
+  private receive(chunk: string) {
+    this.buffer += chunk;
+    let i;
+    while ((i = this.buffer.indexOf('\r\n')) >= 0) {
+      const line = this.buffer.slice(0, i);
+      this.buffer = this.buffer.slice(i + 2);
+      if (!line.trim()) continue;
+      let msg: LeapMessage;
+      try {
+        msg = JSON.parse(line) as LeapMessage;
+      } catch {
+        continue; // a garbled line can't be routed; the request it answered will time out
+      }
+      const tag = msg.Header?.ClientTag;
+      const waiting = tag === undefined ? undefined : this.pending.get(tag);
+      if (waiting && tag !== undefined) {
+        this.pending.delete(tag);
+        waiting.cleanup();
+        waiting.resolve(msg);
+      } else {
+        this.emit('unsolicited', msg);
+      }
+    }
+  }
+
+  private shutdown(err: Error) {
+    if (this.closed) return;
+    this.closed = true;
+    for (const p of this.pending.values()) {
+      p.cleanup();
+      p.reject(err.message.includes('closed') ? err : new Error(`LEAP connection closed: ${err.message}`));
+    }
+    this.pending.clear();
+    this.socket.destroy();
+    this.emit('close');
+  }
+}
