@@ -27,11 +27,17 @@ const EnvSchema = z.object({
   LUTRON_ZONE_NAME: z.string().min(1),
   LATITUDE: coordinate(90),
   LONGITUDE: coordinate(180),
-  /** NWS station whose measured wind is checked, e.g. KBDU (Boulder Municipal Airport). */
+  /**
+   * NWS station whose measured wind is checked, e.g. KBDU (Boulder Municipal Airport). NWS uses
+   * 4-character ICAO-style ids (see the recorded nws-kbdu-latest.json fixture).
+   */
   NWS_OBSERVATION_STATION: z
     .string()
     .regex(/^[A-Z0-9]{4}$/, 'must be a 4-character station id like KBDU'),
-  /** Per-request timeout for weather calls, so a hung call falls back instead of holding up the poll. */
+  /**
+   * Per-request timeout for weather calls, so a hung call falls back instead of holding up the
+   * poll. Capped at 2 minutes so one call can never eat most of a poll interval.
+   */
   WEATHER_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().positive().max(120).default(15),
   /** api.weather.gov rejects requests without an identifying User-Agent. */
   NWS_USER_AGENT: z.string().min(1),

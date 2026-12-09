@@ -18,8 +18,13 @@ export interface WindSnapshot {
   forecastIssuedAt: Date | null;
   sustained: WindPeriod[];
   gust: WindPeriod[];
-  /** Latest measured wind, or null if no observation could be read. */
-  observation: WindReading | null;
+  /** Latest measured wind at the NWS station, or null if it couldn't be read. */
+  measured: WindReading | null;
+  /**
+   * Open-Meteo's modelled current wind, present only when NWS fell back to it. Kept apart from
+   * `measured` so a measured gust is never dropped for a newer modelled one; `decide` judges each.
+   */
+  modelledCurrent: WindReading | null;
   /** Active wind alerts for the point; null means unknown (the alerts call failed), not "none". */
   alerts: WindAlert[] | null;
 }
@@ -102,7 +107,7 @@ export function createWeatherClient({
     /** Fetches a fresh snapshot. Throws only when no forecast source answered. */
     async fetch(): Promise<WindSnapshot> {
       const fetchedAt = clock.now();
-      const [forecast, observation, alerts] = await Promise.all([
+      const [forecast, measured, alerts] = await Promise.all([
         nwsForecast().catch((e: unknown) => ({ failed: e })),
         orNull(
           getJson(`${NWS}/stations/${station}/observations/latest`, true).then(parseNwsObservation),
@@ -115,7 +120,8 @@ export function createWeatherClient({
           fetchedAt,
           forecastIssuedAt: forecast.updatedAt,
           ...pick(forecast),
-          observation,
+          measured,
+          modelledCurrent: null,
           alerts,
         };
       }
@@ -130,7 +136,8 @@ export function createWeatherClient({
         fetchedAt,
         forecastIssuedAt: null,
         ...pick(fallback),
-        observation: fresher(observation, fallback.current),
+        measured,
+        modelledCurrent: fallback.current,
         alerts,
       };
     },
@@ -141,8 +148,3 @@ const pick = (f: { sustained: WindPeriod[]; gust: WindPeriod[] }) => ({
   sustained: f.sustained,
   gust: f.gust,
 });
-
-/** The more recent of two measurements; either may be missing. */
-function fresher(a: WindReading | null, b: WindReading): WindReading {
-  return a !== null && a.at >= b.at ? a : b;
-}
