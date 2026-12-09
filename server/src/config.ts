@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { EventTime } from './rules/schedule.js';
 
 /** Sanity ceiling for any wind threshold; anything above is a typo, not a setting. */
 const MAX_MPH = 200;
@@ -11,6 +12,24 @@ const minutes = (fallback: number) =>
 /** z.coerce.number() reads '' and ' ' as 0; a blank coordinate must be an error instead. */
 const coordinate = (limit: number) =>
   z.string().trim().min(1, 'is required').pipe(z.coerce.number().min(-limit).max(limit));
+
+const SERVER_ON = /^(?:(none)|(sunrise|sunset)(?:([+-])(\d{1,3}))?|([01]\d|2[0-3]):([0-5]\d))$/;
+/** "none", "sunrise-60" / "sunset+30" (offset in minutes, up to 999), or a local "HH:MM". */
+const serverOnAt = z
+  .string()
+  .regex(SERVER_ON, 'must be none, sunrise or sunset with an optional ±minutes, or HH:MM')
+  .transform((v): EventTime | null => {
+    const m = SERVER_ON.exec(v)!;
+    if (m[1]) return null;
+    if (m[2]) {
+      const minutes = Number(m[4] ?? 0);
+      return {
+        kind: m[2] as 'sunrise' | 'sunset',
+        offsetMinutes: m[3] === '-' ? -minutes : minutes,
+      };
+    }
+    return { kind: 'fixed', hour: Number(m[5]), minute: Number(m[6]) };
+  });
 
 /**
  * Environment config, validated once at boot. Missing or invalid values crash startup with
@@ -83,6 +102,18 @@ const EnvSchema = z.object({
     .default('America/Denver'),
   /** How often to re-read the schedule from the bridge, so an edit in the Lutron app is seen. */
   SCHEDULE_REFRESH_MINUTES: minutes(60),
+  /**
+   * The server's own daily turn-on, alongside the Lutron schedule: it opens the schedule window
+   * like a Lutron "on" event, and the server turns the outlet on then unless the wind is over a
+   * shutoff threshold; if it is, the outlet comes on once calm, as after any wind shutoff.
+   * Required, so "none" is a stated choice: sunrise-60, sunset+30, 06:30 (SCHEDULE_TIME_ZONE) or none.
+   */
+  SERVER_ON_AT: serverOnAt,
+  /**
+   * How long after its time the server still acts on its turn-on, e.g. after a restart. Past it,
+   * the turn-on is skipped: the server can't tell whether someone turned the outlet off on purpose.
+   */
+  SERVER_ON_GRACE_MINUTES: minutes(60),
   HOST: z.string().min(1).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   /**
@@ -124,6 +155,8 @@ export interface Config {
   dryRun: boolean;
   wind: WindConfig;
   schedule: { timeZone: string; latitude: number; longitude: number; refreshMinutes: number };
+  /** `text` is SERVER_ON_AT as configured, for the status page. */
+  serverOn: { at: EventTime | null; text: string; graceMinutes: number };
   host: string;
   port: number;
   logLevel: z.infer<typeof EnvSchema>['LOG_LEVEL'];
@@ -210,6 +243,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       latitude: e.LATITUDE,
       longitude: e.LONGITUDE,
       refreshMinutes: e.SCHEDULE_REFRESH_MINUTES,
+    },
+    serverOn: {
+      at: e.SERVER_ON_AT,
+      text: env.SERVER_ON_AT ?? '',
+      graceMinutes: e.SERVER_ON_GRACE_MINUTES,
     },
     host: e.HOST,
     port: e.PORT,

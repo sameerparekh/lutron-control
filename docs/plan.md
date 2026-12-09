@@ -39,6 +39,7 @@ One pure function: `decide(inputs, state, now) → action`.
 | On: minimum time off | 60 min | |
 | On: only if the server turned it off, and inside the schedule window | — | never fight the Lutron schedule (confirmed by the owner 2026-12-09: on 1 hour before **sunrise**, off at 22:00 Mountain time) |
 | Schedule turns it on during a wind hold | turn it off again | |
+| The server's own turn-on (`SERVER_ON_AT`, e.g. `sunrise-60`) | on, unless wind is over a shutoff threshold; then hold, and on once calm | added 2026-12-09: the owner turned off the Lutron morning program so a windy morning doesn't switch the inflatables on. Counts as an "on" event in the schedule window; the Lutron 22:00 "off" still closes it. Acted on once per day (persisted), and not at all if missed by more than `SERVER_ON_GRACE_MINUTES` |
 | Weather stale for | 180 min → off | fail safe; must not exceed the look-ahead, and polling must be faster (enforced in `server/src/config.ts`) |
 | Measured reading older than | 90 min → ignored | an old calm reading must not mask wind |
 | Forecast issued longer ago than | 720 min → off | fail safe if NWS answers with an old forecast |

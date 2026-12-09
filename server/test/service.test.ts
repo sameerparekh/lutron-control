@@ -526,8 +526,8 @@ describe("service loop: the server's own turn-on (SERVER_ON_AT)", () => {
     net.windScale = 0.5;
     clock.advanceMs(30 * MINUTE);
     await controller.tick();
-    expect(bridge.levels.get(ZONE)).toBe(0); // calm, but only 39 of 60 minutes
-    clock.advanceMs(25 * MINUTE);
+    expect(bridge.levels.get(ZONE)).toBe(0); // calm, but only 31 of 60 minutes since 18:00
+    clock.advanceMs(30 * MINUTE);
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(100);
   });

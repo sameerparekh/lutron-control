@@ -24,6 +24,8 @@ export interface ZoneSchedule {
   latitude: number;
   longitude: number;
   events: ZoneEvent[];
+  /** The server's own daily turn-on (config SERVER_ON_AT), or null for none. */
+  serverOn: EventTime | null;
 }
 
 export interface ScheduleWindow {
@@ -33,6 +35,10 @@ export interface ScheduleWindow {
   opensAt: Date | null;
   /** The first "off" event after opensAt; null if none is scheduled. */
   closesAt: Date | null;
+  /** While open: the server's own turn-on that fired in this window, if one has. */
+  serverOnAt: Date | null;
+  /** The server's next own turn-on, so it can wake for it; null if it has none. */
+  nextServerOnAt: Date | null;
 }
 
 const MINUTE = 60_000;
@@ -82,29 +88,43 @@ function addDays(date: LocalDate, n: number): LocalDate {
   return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() };
 }
 
-function occurrence(date: LocalDate, e: ZoneEvent, s: ZoneSchedule): Date {
-  if (e.time.kind === 'fixed') return zoned(date, e.time.hour, e.time.minute, s.timeZone);
+function occurrence(date: LocalDate, time: EventTime, s: ZoneSchedule): Date {
+  if (time.kind === 'fixed') return zoned(date, time.hour, time.minute, s.timeZone);
   const times = SunCalc.getTimes(zoned(date, 12, 0, s.timeZone), s.latitude, s.longitude);
-  const base = e.time.kind === 'sunrise' ? times.sunrise : times.sunset;
-  return new Date(base.getTime() + e.time.offsetMinutes * MINUTE);
+  const base = time.kind === 'sunrise' ? times.sunrise : times.sunset;
+  return new Date(base.getTime() + time.offsetMinutes * MINUTE);
 }
 
-/** Whether the Lutron schedule has the zone on at `now`, and the window's bounds. */
+/**
+ * Whether the schedule has the zone on at `now`, and the window's bounds. The schedule is the
+ * Lutron events plus the server's own daily turn-on, which counts as one more "on" event.
+ */
 export function scheduleWindow(now: Date, s: ZoneSchedule): ScheduleWindow {
   const today = localDate(now, s.timeZone);
-  const all: { at: Date; on: boolean }[] = [];
+  const all: { at: Date; on: boolean; server: boolean }[] = [];
   for (let n = -SEARCH_DAYS; n <= SEARCH_DAYS; n++) {
     // Calendar days, not 24 h steps: on a DST night those differ.
     const date = addDays(today, n);
     const weekday = new Date(Date.UTC(date.y, date.m - 1, date.d)).getUTCDay();
     for (const e of s.events) {
-      if (e.days.includes(weekday)) all.push({ at: occurrence(date, e, s), on: e.on });
+      if (e.days.includes(weekday)) {
+        all.push({ at: occurrence(date, e.time, s), on: e.on, server: false });
+      }
     }
+    if (s.serverOn) all.push({ at: occurrence(date, s.serverOn, s), on: true, server: true });
   }
   all.sort((a, b) => a.at.getTime() - b.at.getTime());
-  const last = all.filter((o) => o.at <= now).at(-1);
-  const open = last?.on === true;
-  const opensAt = open ? last!.at : (all.find((o) => o.at > now && o.on)?.at ?? null);
+  const past = all.filter((o) => o.at <= now);
+  let lastOff = -1;
+  past.forEach((o, i) => {
+    if (!o.on) lastOff = i;
+  });
+  // Every event since the last "off" turned the zone on; the window opened with the first.
+  const sinceOff = past.slice(lastOff + 1);
+  const open = sinceOff.length > 0;
+  const opensAt = open ? sinceOff[0]!.at : (all.find((o) => o.at > now && o.on)?.at ?? null);
   const closesAt = opensAt ? (all.find((o) => o.at > opensAt && !o.on)?.at ?? null) : null;
-  return { open, opensAt, closesAt };
+  const serverOnAt = open ? ([...sinceOff].reverse().find((o) => o.server)?.at ?? null) : null;
+  const nextServerOnAt = all.find((o) => o.server && o.at > now)?.at ?? null;
+  return { open, opensAt, closesAt, serverOnAt, nextServerOnAt };
 }
