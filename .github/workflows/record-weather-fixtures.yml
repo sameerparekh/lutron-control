@@ -1,0 +1,22 @@
+name: Record weather fixtures
+
+# The dev sandbox can't reach api.weather.gov, so CI records real responses and uploads them
+# as an artifact; a person or agent commits them under server/test/fixtures/weather/.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/record-weather-fixtures.sh
+      - .github/workflows/record-weather-fixtures.yml
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/record-weather-fixtures.sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weather-fixtures
+          path: out/
+          retention-days: 14
