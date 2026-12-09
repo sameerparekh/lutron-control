@@ -177,6 +177,26 @@ describe('service loop', () => {
     expect(logs.some((l) => l.level === 'warn' && /schedule/.test(l.msg))).toBe(true);
   });
 
+  it('keeps a resumed hold while the schedule cannot be read yet, and restores once it can', async () => {
+    const first = await start();
+    net.windScale = 2;
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    closeOutlet();
+    // Restart while the bridge's schedule can't be read.
+    bridge.reads.set('/timeclock', null);
+    net.windScale = 0.5;
+    clock.advanceMs(90 * MINUTE);
+    const { app } = await start({}, first.config.lutron.bridgePort);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    expect((await status(app)).decision?.hold).not.toBeNull();
+    bridge.reads.delete('/timeclock');
+    clock.advanceMs(5 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(100);
+  });
+
   it('retries a failed first schedule read on the next poll, not an hour later', async () => {
     bridge.reads.set('/timeclock', null);
     const { app } = await start();

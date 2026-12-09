@@ -208,6 +208,13 @@ describe('decide: turning back on', () => {
     expect(d.hold).toBeNull();
   });
 
+  it('keeps the hold, without restoring, while the schedule is unknown', () => {
+    const d = decide(input({ ...held(120), windowOpen: null, windowOpenedAt: null }));
+    expect(d.command).toBeNull();
+    expect(d.hold).toEqual({ since: at(-120) });
+    expect(d.reasons.join(' ')).toMatch(/schedule unknown/);
+  });
+
   it('releases a hold from before the current schedule window opened, instead of restoring', () => {
     // Held during an earlier window (e.g. the server was down across the 22:00 close).
     const d = decide(input({ ...held(700), windowOpenedAt: at(-600) }));
