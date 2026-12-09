@@ -7,6 +7,8 @@ import type { Logger } from './controller.js';
 export interface PersistedState {
   /** The server turned the outlet off at `since` and may turn it back on. */
   hold: { since: Date } | null;
+  /** The latest server turn-on (SERVER_ON_AT) acted on, so a restart never repeats it. */
+  serverOnDone: Date | null;
 }
 
 export interface StateStore {
@@ -19,8 +21,10 @@ export interface StateStore {
 const FILE = 'state.json';
 const Saved = z.object({
   hold: z.object({ since: z.string().datetime() }).nullable(),
+  // Absent in files written before the server's own turn-on existed.
+  serverOnDone: z.string().datetime().nullable().default(null),
 });
-const EMPTY: PersistedState = { hold: null };
+const EMPTY: PersistedState = { hold: null, serverOnDone: null };
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
@@ -65,7 +69,10 @@ export function createFileStateStore(dir: string, logger: Logger): StateStore {
       }
       try {
         const saved = Saved.parse(JSON.parse(text));
-        return { hold: saved.hold ? { since: new Date(saved.hold.since) } : null };
+        return {
+          hold: saved.hold ? { since: new Date(saved.hold.since) } : null,
+          serverOnDone: saved.serverOnDone ? new Date(saved.serverOnDone) : null,
+        };
       } catch (e) {
         return unreadable(e);
       }
@@ -74,8 +81,10 @@ export function createFileStateStore(dir: string, logger: Logger): StateStore {
       try {
         write(
           FILE,
-          JSON.stringify({ hold: state.hold ? { since: state.hold.since.toISOString() } : null }) +
-            '\n',
+          JSON.stringify({
+            hold: state.hold ? { since: state.hold.since.toISOString() } : null,
+            serverOnDone: state.serverOnDone?.toISOString() ?? null,
+          }) + '\n',
         );
         lastError = null;
       } catch (e) {

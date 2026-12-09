@@ -92,6 +92,8 @@ export interface Status {
     readAt: string | null;
     /** Why the latest read failed, or null. */
     error: string | null;
+    /** The server's own daily turn-on (SERVER_ON_AT); `at` is null when it has none. */
+    serverOn: { at: string | null; next: string | null; lastDone: string | null };
   };
   /** Why state can't be saved across restarts (STATE_DIR), or null when it can. */
   stateError: string | null;
@@ -106,6 +108,8 @@ export interface Controller {
   outletChanged(on: boolean): void;
   /** The bridge connection (re)opened: read the outlet and re-decide, since pushes were missed. */
   outletReconnected(): void;
+  /** When the server's own next turn-on is due, so main.ts can poll right then; null if none. */
+  nextWake(): Date | null;
   status(): Status;
 }
 
@@ -145,7 +149,9 @@ export function createController({
   let lastChange: Status['outlet']['lastChange'] = null;
   /** The state we last commanded, so the push that confirms it is credited to the server. */
   let expecting: boolean | null = null;
-  let hold: Hold | null = store.load().hold;
+  const saved = store.load();
+  let hold: Hold | null = saved.hold;
+  let serverOnDone: Date | null = saved.serverOnDone;
   if (hold) logger.info({ hold }, `resuming a hold from ${hold.since.toISOString()}`);
   /**
    * True while a poll or a command is using the outlet. A connection it opens needs no resync:
@@ -250,6 +256,7 @@ export function createController({
       latitude: config.schedule.latitude,
       longitude: config.schedule.longitude,
       events: scheduleEvents,
+      serverOn: config.serverOn.at,
     };
     return scheduleWindow(now, s);
   }
@@ -276,10 +283,22 @@ export function createController({
       hold,
       windowOpen: scheduleReadAt === null ? null : window.open,
       windowOpenedAt: window.open ? window.opensAt : null,
+      serverOn: {
+        // Not before the Lutron schedule is read: its "off" events decide which window this is.
+        at: scheduleReadAt === null ? null : window.serverOnAt,
+        doneAt: serverOnDone,
+        graceMinutes: config.serverOn.graceMinutes,
+      },
       wind: config.wind,
     });
-    if (!sameHold(decision.hold, hold)) store.save({ hold: decision.hold });
+    if (
+      !sameHold(decision.hold, hold) ||
+      decision.serverOnDone?.getTime() !== serverOnDone?.getTime()
+    ) {
+      store.save({ hold: decision.hold, serverOnDone: decision.serverOnDone });
+    }
     hold = decision.hold;
+    serverOnDone = decision.serverOnDone;
     let sent = false;
     let error: string | null = null;
     if (decision.command !== null) {
@@ -368,6 +387,8 @@ export function createController({
       });
     },
 
+    nextWake: () => windowAt(clock.now()).nextServerOnAt,
+
     status: () => {
       const now = clock.now();
       const window = windowAt(now);
@@ -427,6 +448,11 @@ export function createController({
           ignored: scheduleIgnored,
           readAt: scheduleReadAt ? iso(scheduleReadAt) : null,
           error: scheduleError,
+          serverOn: {
+            at: config.serverOn.at ? config.serverOn.text : null,
+            next: window.nextServerOnAt ? iso(window.nextServerOnAt) : null,
+            lastDone: serverOnDone ? iso(serverOnDone) : null,
+          },
         },
         stateError: store.error(),
         log: [...log],

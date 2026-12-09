@@ -22,6 +22,7 @@ const SCHEDULE: ZoneSchedule = {
       on: false,
     },
   ],
+  serverOn: null,
 };
 
 /**
@@ -77,7 +78,13 @@ describe('scheduleWindow', () => {
 
   it('is closed, with no opening, when no event switches the zone (fail safe: never restores)', () => {
     const w = scheduleWindow(new Date('2026-12-09T18:00:00Z'), { ...SCHEDULE, events: [] });
-    expect(w).toEqual({ open: false, opensAt: null, closesAt: null });
+    expect(w).toEqual({
+      open: false,
+      opensAt: null,
+      closesAt: null,
+      serverOnAt: null,
+      nextServerOnAt: null,
+    });
   });
 
   it('only counts an event on its days of the week', () => {
@@ -124,5 +131,64 @@ describe('scheduleWindow', () => {
         ],
       }).open,
     ).toBe(true);
+  });
+});
+
+describe("scheduleWindow: the server's own turn-on (SERVER_ON_AT)", () => {
+  /** The owner's bridge once the morning program is turned off: only "Inflaties Sleep" is left. */
+  const SLEEP_ONLY: ZoneSchedule = {
+    ...SCHEDULE,
+    events: [SCHEDULE.events[1]!],
+    serverOn: { kind: 'sunrise', offsetMinutes: -60 },
+  };
+
+  it('opens the window like a Lutron event, an hour before sunrise, and says when it fired', () => {
+    const before = scheduleWindow(new Date('2026-12-09T13:00:00Z'), SLEEP_ONLY);
+    expect(before.open).toBe(false);
+    expect(before.serverOnAt).toBeNull();
+    near(before.nextServerOnAt!, '2026-12-09T13:09:00Z');
+    near(before.opensAt!, '2026-12-09T13:09:00Z');
+
+    const after = scheduleWindow(new Date('2026-12-09T13:30:00Z'), SLEEP_ONLY);
+    expect(after.open).toBe(true);
+    expect(after.serverOnAt).toEqual(before.nextServerOnAt);
+    expect(after.closesAt).toEqual(new Date('2026-12-10T05:00:00Z'));
+    near(after.nextServerOnAt!, '2026-12-10T13:10:00Z');
+  });
+
+  it('reports no server turn-on once the Lutron schedule has closed the window', () => {
+    const w = scheduleWindow(new Date('2026-12-10T05:30:00Z'), SLEEP_ONLY);
+    expect(w.open).toBe(false);
+    expect(w.serverOnAt).toBeNull();
+  });
+
+  it('still reports its own turn-on when a Lutron event also turns the outlet on at that time', () => {
+    const both = { ...SLEEP_ONLY, events: SCHEDULE.events };
+    const w = scheduleWindow(new Date('2026-12-09T13:30:00Z'), both);
+    expect(w.open).toBe(true);
+    expect(w.serverOnAt).not.toBeNull();
+  });
+
+  it('takes fixed local times too', () => {
+    const w = scheduleWindow(new Date('2026-12-09T14:00:00Z'), {
+      ...SLEEP_ONLY,
+      serverOn: { kind: 'fixed', hour: 6, minute: 30 },
+    });
+    expect(w.serverOnAt).toEqual(new Date('2026-12-09T13:30:00Z'));
+  });
+
+  it('keeps opensAt at the latest "on" event when two fire in one window', () => {
+    const twoOns: ZoneSchedule = {
+      ...SCHEDULE,
+      events: [
+        { name: 'early', days: EVERY_DAY, time: { kind: 'fixed', hour: 6, minute: 0 }, on: true },
+        { name: 'late', days: EVERY_DAY, time: { kind: 'fixed', hour: 7, minute: 0 }, on: true },
+        SCHEDULE.events[1]!,
+      ],
+    };
+    // 08:00 MST: the window opened at 06:00 and was turned on again at 07:00.
+    const w = scheduleWindow(new Date('2026-12-09T15:00:00Z'), twoOns);
+    expect(w.open).toBe(true);
+    expect(w.opensAt).toEqual(new Date('2026-12-09T14:00:00Z'));
   });
 });

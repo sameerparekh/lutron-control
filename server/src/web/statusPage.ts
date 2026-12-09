@@ -96,6 +96,7 @@ function render(s) {
     (s.schedule.events.length
       ? '<p class="muted">Lutron events for this outlet: ' + s.schedule.events.map((e) => esc(e.name) + ' (' + (e.on ? 'on' : 'off') + ')').join(', ') + '</p>'
       : '') +
+    (s.schedule.serverOn.at ? '<p class="muted">This server also turns the outlet on at ' + esc(s.schedule.serverOn.at) + ' unless it is windy' + (s.schedule.serverOn.next ? '; next ' + time(s.schedule.serverOn.next) : '') + '</p>' : '') +
     (s.schedule.ignored.length ? '<p class="muted">Ignored Lutron events: ' + s.schedule.ignored.map(esc).join(', ') + '</p>' : '') +
     '<p>Weather: ' + esc(s.weather.source || 'none yet') + ', fetched ' + ago(s.weather.fetchedAt, s.now) + '; forecast issued ' + ago(s.weather.forecastIssuedAt, s.now) + '</p>' +
     '<p>Measured at the station: ' +

@@ -18,6 +18,11 @@ export interface DecideInput {
   windowOpen: boolean | null;
   /** When the current schedule window opened; null when closed. A hold from before it is stale. */
   windowOpenedAt: Date | null;
+  /**
+   * The server's own daily turn-on (SERVER_ON_AT): `at` is the one that fired in the current
+   * window, if any (rules/schedule.ts serverOnAt); `doneAt` the latest one already acted on.
+   */
+  serverOn: { at: Date | null; doneAt: Date | null; graceMinutes: number };
   wind: WindConfig;
 }
 
@@ -37,6 +42,8 @@ export interface Decision {
   sustainedMph: number | null;
   /** Human-readable reasons, shown on the status page and logged. */
   reasons: string[];
+  /** The latest server turn-on acted on (turned on, skipped for wind, or missed); persisted. */
+  serverOnDone: Date | null;
 }
 
 const MINUTE = 60_000;
@@ -140,8 +147,10 @@ function assess(snapshot: WindSnapshot | null, now: Date, c: WindConfig): Wind {
 
 /**
  * The one on/off decision. Pure: no I/O, no clock reads. Turns the outlet off in wind, and back
- * on only if the server turned it off, it is calm, the minimum time off has passed, and the Lutron
- * schedule's window is open, so the server never fights the schedule.
+ * on only if the server turned it off, it is calm, the minimum time off has passed, and the
+ * schedule's window is open, so the server never fights the schedule. Its own daily turn-on
+ * (SERVER_ON_AT) turns the outlet on unless the wind is over a shutoff threshold; then it holds,
+ * and the outlet comes on once calm.
  */
 export function decide({
   now,
@@ -150,17 +159,40 @@ export function decide({
   hold,
   windowOpen,
   windowOpenedAt,
+  serverOn,
   wind: c,
 }: DecideInput): Decision {
   const w = assess(snapshot, now, c);
+  let serverOnDone = serverOn.doneAt;
+  const notes: string[] = [];
   const out = (command: Decision['command'], h: Hold | null, extra: string[] = []): Decision => ({
     command,
     hold: h,
     assessment: w.assessment,
     gustMph: w.gustMph,
     sustainedMph: w.sustainedMph,
-    reasons: [...w.reasons, ...extra],
+    reasons: [...w.reasons, ...notes, ...extra],
+    serverOnDone,
   });
+
+  // The server's own turn-on, acted on once (wait while the outlet's state is unknown). Like
+  // the Lutron schedule turning the outlet on, it takes no hold when the outlet is already on.
+  const fired = serverOn.at;
+  if (fired !== null && (serverOnDone === null || serverOnDone < fired) && outletOn !== null) {
+    serverOnDone = fired;
+    const lateMin = (now.getTime() - fired.getTime()) / MINUTE;
+    if (lateMin > serverOn.graceMinutes) {
+      notes.push(
+        `scheduled turn-on at ${fired.toISOString()} missed by ${Math.round(lateMin)} min`,
+      );
+    } else if (outletOn === false && (w.assessment === 'windy' || hold !== null)) {
+      // In wind, or while the server is already holding the outlet off for wind, the turn-on
+      // waits for the restore below: calm, and the minimum time off counted from the turn-on.
+      return out(null, { since: fired }, ['scheduled turn-on skipped for wind']);
+    } else if (outletOn === false) {
+      return out('on', null, ['scheduled turn-on']);
+    }
+  }
 
   if (w.assessment === 'windy') {
     // On, or unknown: turn it off. Already off (e.g. by the schedule): leave it, take no hold.

@@ -8,6 +8,8 @@ import { createFileStateStore } from './service/stateStore.js';
 import { createWeatherClient } from './weather/client.js';
 
 const MINUTE = 60_000;
+/** Wake just after the turn-on's instant, so the schedule already counts it as fired. */
+const WAKE_SLACK_MS = 1_000;
 
 async function main(): Promise<void> {
   let config;
@@ -76,8 +78,21 @@ async function main(): Promise<void> {
 
   await app.listen({ host: config.host, port: config.port });
 
-  await controller.tick();
-  const poll = setInterval(() => void controller.tick(), config.wind.pollMinutes * MINUTE);
+  // Besides the regular poll, wake for the server's own turn-on, so it is on time, not up to a
+  // poll interval late. Re-armed after every tick. That wake is a full tick, so it adds one
+  // weather fetch a day outside WEATHER_POLL_MINUTES; the turn-on must be judged on fresh wind.
+  let wake: NodeJS.Timeout | undefined;
+  const tick = async () => {
+    await controller.tick();
+    clearTimeout(wake);
+    const next = controller.nextWake();
+    if (next) {
+      const ms = Math.max(0, next.getTime() - liveClock.now().getTime()) + WAKE_SLACK_MS;
+      wake = setTimeout(() => void tick(), ms);
+    }
+  };
+  await tick();
+  const poll = setInterval(() => void tick(), config.wind.pollMinutes * MINUTE);
   const reconnect = setInterval(() => {
     outlet
       .connect()
@@ -87,6 +102,7 @@ async function main(): Promise<void> {
   const stop = () => {
     clearInterval(poll);
     clearInterval(reconnect);
+    clearTimeout(wake);
     outlet.close();
     void app.close().then(() => process.exit(0));
   };
