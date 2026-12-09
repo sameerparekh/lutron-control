@@ -9,6 +9,7 @@ const config = loadConfig({
   LUTRON_ZONE_NAME: 'Garage Outdoor',
   LATITUDE: '40.015',
   LONGITUDE: '-105.2705',
+  NWS_OBSERVATION_STATION: 'KBDU',
   NWS_USER_AGENT: 'lutron-control test',
 });
 

@@ -63,6 +63,8 @@ describe('parseNwsGrid', () => {
     });
     expect(() => parseNwsGrid(g('2026-12-08T12:00:00+00:00/PT'))).toThrow(/validTime/);
     expect(() => parseNwsGrid(g('2026-12-08T12:00:00+00:00/P'))).toThrow(/validTime/);
+    // A start time without an offset is ambiguous.
+    expect(() => parseNwsGrid(g('2026-12-08T12:00:00/PT1H'))).toThrow(/validTime/);
   });
 
   it('rejects a malformed updateTime', () => {
