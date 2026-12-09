@@ -75,8 +75,8 @@ async function start(extra: Record<string, string> = {}, port?: number) {
 }
 
 /** Like start(), but also hands back the outlet, for tests that drive reconnection directly. */
-async function startWithOutlet(extra: Record<string, string> = {}) {
-  const started = await start(extra);
+async function startWithOutlet(extra: Record<string, string> = {}, port?: number) {
+  const started = await start(extra, port);
   return { ...started, outlet: lastOutlet };
 }
 
@@ -243,6 +243,19 @@ describe('service loop', () => {
     await outlet.connect(); // what main's reconnect check does
     await expect.poll(() => bridge.levels.get(ZONE)).toBe(0);
     expect((await status(app)).log[0]).toMatchObject({ trigger: 'reconnect', command: 'off' });
+  });
+
+  it('re-reads and re-decides when the bridge first comes up after the server started', async () => {
+    const port = await bridge.start();
+    await bridge.stop();
+    const { outlet } = await startWithOutlet({}, port);
+    net.windScale = 2;
+    await controller.tick(); // bridge down: the outlet's state is unknown
+    bridge = new FakeBridge(certs);
+    bridge.levels.set(ZONE, 100);
+    await bridge.startOn(port);
+    await outlet.connect(); // main's reconnect check, before the next poll
+    await expect.poll(() => bridge.levels.get(ZONE)).toBe(0);
   });
 
   it('reports a command the bridge refuses, and tries again on the next poll', async () => {
