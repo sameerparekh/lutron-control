@@ -164,7 +164,10 @@ export function decide({
 
   if (w.assessment === 'windy') {
     // On, or unknown: turn it off. Already off (e.g. by the schedule): leave it, take no hold.
-    if (outletOn !== false) return out('off', hold ?? { since: now });
+    // A hold from an earlier window is renewed when the server turns the outlet off again in this
+    // one (e.g. the schedule turned it on into wind), so this window's restore still applies.
+    const stale = hold !== null && windowOpenedAt !== null && hold.since < windowOpenedAt;
+    if (outletOn !== false) return out('off', hold === null || stale ? { since: now } : hold);
     return out(null, hold);
   }
   if (outletOn === true) return out(null, null); // on and not windy: nothing to hold
