@@ -1,0 +1,115 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { maxInWindow, toMph } from '../src/weather/units.js';
+import { parseNwsAlerts, parseNwsGrid, parseNwsObservation } from '../src/weather/nws.js';
+import { parseOpenMeteo } from '../src/weather/openMeteo.js';
+
+/** Real responses recorded by scripts/record-weather-fixtures.sh on 2026-12-09 00:52Z. */
+const DIR = join(import.meta.dirname, 'fixtures/weather/20261209T0052Z');
+const fixture = (name: string): unknown => JSON.parse(readFileSync(join(DIR, name), 'utf8'));
+
+describe('toMph', () => {
+  it('converts the units NWS and Open-Meteo report', () => {
+    expect(toMph(1.609344, 'wmoUnit:km_h-1')).toBeCloseTo(1, 6);
+    expect(toMph(1, 'wmoUnit:m_s-1')).toBeCloseTo(2.236936, 5);
+    expect(toMph(1, 'wmoUnit:kn')).toBeCloseTo(1.150779, 5);
+    expect(toMph(7, 'mp/h')).toBe(7);
+  });
+
+  it('refuses a unit it does not know rather than guessing', () => {
+    expect(() => toMph(1, 'wmoUnit:furlong_fortnight-1')).toThrow(/unit/);
+  });
+});
+
+describe('parseNwsGrid', () => {
+  const grid = parseNwsGrid(fixture('nws-gridpoints.json'));
+
+  it('reads windSpeed and windGust as mph periods with ISO-8601 durations', () => {
+    // nws-gridpoints.json: windGust[0] = 14.816 km/h over 2026-12-08T12:00Z/PT2H
+    expect(grid.gust[0]).toEqual({
+      start: new Date('2026-12-08T12:00:00Z'),
+      end: new Date('2026-12-08T14:00:00Z'),
+      mph: expect.closeTo(9.206, 3),
+    });
+    // windSpeed[0] = 5.556 km/h over the same 2 hours
+    expect(grid.sustained[0]!.mph).toBeCloseTo(3.452, 3);
+    expect(grid.sustained).toHaveLength(97);
+    expect(grid.gust).toHaveLength(127);
+    expect(grid.updatedAt).toEqual(new Date('2026-12-08T18:45:56Z'));
+  });
+
+  it('handles day-and-hour durations', () => {
+    const g = parseNwsGrid({
+      properties: {
+        updateTime: '2026-12-08T18:45:56+00:00',
+        windSpeed: {
+          uom: 'wmoUnit:km_h-1',
+          values: [{ validTime: '2026-12-08T12:00:00+00:00/P1DT3H', value: 10 }],
+        },
+        windGust: { uom: 'wmoUnit:km_h-1', values: [] },
+      },
+    });
+    expect(g.sustained[0]!.end).toEqual(new Date('2026-12-09T15:00:00Z'));
+  });
+
+  it('rejects a response without wind series', () => {
+    expect(() => parseNwsGrid({ properties: {} })).toThrow();
+  });
+});
+
+describe('maxInWindow', () => {
+  const grid = parseNwsGrid(fixture('nws-gridpoints.json'));
+
+  it('takes the max over every period that overlaps the window', () => {
+    // 14:00-16:00Z overlaps gust periods 14:00/PT1H (18.52 km/h) and 15:00/PT1H (20.372 km/h).
+    const max = maxInWindow(
+      grid.gust,
+      new Date('2026-12-08T14:30:00Z'),
+      new Date('2026-12-08T15:30:00Z'),
+    );
+    expect(max).toBeCloseTo(20.372 / 1.609344, 3);
+  });
+
+  it('returns null when nothing covers the window', () => {
+    expect(maxInWindow(grid.gust, new Date('2030-01-01Z'), new Date('2030-01-02Z'))).toBeNull();
+  });
+});
+
+describe('parseNwsObservation', () => {
+  it('reads KBDU wind in mph and keeps a missing gust as null', () => {
+    // nws-kbdu-latest.json: windSpeed 11.16 km/h, windGust null, at 2026-12-09T00:15Z
+    expect(parseNwsObservation(fixture('nws-kbdu-latest.json'))).toEqual({
+      at: new Date('2026-12-09T00:15:00Z'),
+      sustainedMph: expect.closeTo(6.934, 3),
+      gustMph: null,
+    });
+  });
+});
+
+describe('parseNwsAlerts', () => {
+  it('returns no alerts for an empty response', () => {
+    expect(parseNwsAlerts(fixture('nws-alerts-active.json'))).toEqual([]);
+  });
+});
+
+describe('parseOpenMeteo', () => {
+  it('reads hourly wind and the current reading in mph', () => {
+    const m = parseOpenMeteo(fixture('open-meteo.json'));
+    expect(m.current).toEqual({
+      at: new Date('2026-12-09T00:45:00Z'),
+      sustainedMph: 1.1,
+      gustMph: 1.1,
+    });
+    expect(m.sustained[0]!.start).toEqual(new Date('2026-12-09T00:00:00Z'));
+    expect(m.sustained[0]!.end).toEqual(new Date('2026-12-09T01:00:00Z'));
+    expect(m.gust).toHaveLength(m.sustained.length);
+  });
+
+  it('refuses a response that is not in mph', () => {
+    const raw = fixture('open-meteo.json') as { hourly_units: Record<string, string> };
+    expect(() =>
+      parseOpenMeteo({ ...raw, hourly_units: { ...raw.hourly_units, wind_gusts_10m: 'km/h' } }),
+    ).toThrow(/mph|unit/);
+  });
+});
