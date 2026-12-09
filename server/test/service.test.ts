@@ -318,6 +318,13 @@ describe('service loop', () => {
     expect((await status(app)).weather.measuredNote).toMatch(/117 min old.*limit 90/);
   });
 
+  it('notes a measured wind just past the age limit, exactly when decide ignores it', async () => {
+    const { app } = await start();
+    await controller.tick(); // KBDU reported at 00:15Z in this recording
+    clock.advanceMs((90 - 37 + 0.4) * MINUTE); // 01:45:24Z: 90.4 min after 00:15Z
+    expect((await status(app)).weather.measuredNote).toMatch(/limit 90/);
+  });
+
   it('serves the status page with the dry-run banner', async () => {
     const { app } = await start({ DRY_RUN: 'true' });
     await controller.tick();
