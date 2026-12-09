@@ -1,0 +1,217 @@
+import { describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config.js';
+import { decide, type DecideInput } from '../src/rules/decide.js';
+import type { WindSnapshot } from '../src/weather/client.js';
+import type { WindAlert } from '../src/weather/nws.js';
+import type { WindPeriod, WindReading } from '../src/weather/units.js';
+
+const wind = loadConfig({
+  LUTRON_BRIDGE_HOST: '192.168.1.20',
+  LUTRON_CERT_DIR: '/run/lutron-certs',
+  LUTRON_ZONE_NAME: 'Garage Outdoor',
+  LATITUDE: '40.015',
+  LONGITUDE: '-105.2705',
+  NWS_OBSERVATION_STATION: 'KBDU',
+  NWS_USER_AGENT: 'test',
+}).wind;
+
+const NOW = new Date('2026-12-09T17:00:00Z');
+const at = (minutesFromNow: number) => new Date(NOW.getTime() + minutesFromNow * 60_000);
+
+/** Hourly periods covering [-2 h, +12 h) at a constant speed, with optional overrides. */
+function series(mph: number, overrides: Record<number, number> = {}): WindPeriod[] {
+  return Array.from({ length: 14 }, (_, i) => {
+    const h = i - 2;
+    return { start: at(h * 60), end: at((h + 1) * 60), mph: overrides[h] ?? mph };
+  });
+}
+
+function snapshot(o: {
+  gust?: WindPeriod[];
+  sustained?: WindPeriod[];
+  measured?: WindReading | null;
+  modelledCurrent?: WindReading | null;
+  alerts?: WindAlert[] | null;
+  fetchedAt?: Date;
+  forecastIssuedAt?: Date | null;
+}): WindSnapshot {
+  return {
+    source: 'nws',
+    fetchedAt: o.fetchedAt ?? at(-5),
+    forecastIssuedAt: o.forecastIssuedAt === undefined ? at(-60) : o.forecastIssuedAt,
+    gust: o.gust ?? series(8),
+    sustained: o.sustained ?? series(4),
+    measured: o.measured === undefined ? { at: at(-20), sustainedMph: 3, gustMph: 6 } : o.measured,
+    modelledCurrent: o.modelledCurrent ?? null,
+    alerts: o.alerts === undefined ? [] : o.alerts,
+  };
+}
+
+function input(o: Partial<DecideInput> = {}): DecideInput {
+  return {
+    now: NOW,
+    snapshot: snapshot({}),
+    outletOn: true,
+    hold: null,
+    windowOpen: true,
+    wind,
+    ...o,
+  };
+}
+
+const alert = (onsetMin: number, endsMin: number): WindAlert => ({
+  event: 'High Wind Warning',
+  onset: at(onsetMin),
+  ends: at(endsMin),
+});
+
+describe('decide: turning off', () => {
+  it('does nothing on a calm day', () => {
+    const d = decide(input());
+    expect(d.command).toBeNull();
+    expect(d.hold).toBeNull();
+    expect(d.assessment).toBe('calm');
+  });
+
+  it('turns off when forecast gusts reach the threshold within the look-ahead', () => {
+    // Defaults (server/src/config.ts): off at 20 mph gusts, 3 h look-ahead.
+    const d = decide(input({ snapshot: snapshot({ gust: series(8, { 2: 20 }) }) }));
+    expect(d.command).toBe('off');
+    expect(d.hold).toEqual({ since: NOW });
+    expect(d.assessment).toBe('windy');
+    expect(d.reasons.join(' ')).toMatch(/gust/i);
+  });
+
+  it('ignores gusts beyond the look-ahead', () => {
+    const d = decide(input({ snapshot: snapshot({ gust: series(8, { 3: 40 }) }) }));
+    expect(d.command).toBeNull();
+  });
+
+  it('turns off when forecast sustained wind reaches its threshold', () => {
+    const d = decide(input({ snapshot: snapshot({ sustained: series(4, { 0: 15 }) }) }));
+    expect(d.command).toBe('off');
+  });
+
+  it('turns off on a fresh measured gust even when the forecast is calm', () => {
+    const measured = { at: at(-20), sustainedMph: 8, gustMph: 22 };
+    expect(decide(input({ snapshot: snapshot({ measured }) })).command).toBe('off');
+  });
+
+  it('ignores a measurement older than the measured-wind age limit', () => {
+    // Default 90 min.
+    const measured = { at: at(-91), sustainedMph: 8, gustMph: 22 };
+    expect(decide(input({ snapshot: snapshot({ measured }) })).command).toBeNull();
+  });
+
+  it('turns off on a modelled current gust too', () => {
+    const modelledCurrent = { at: at(-10), sustainedMph: 5, gustMph: 21 };
+    expect(decide(input({ snapshot: snapshot({ modelledCurrent }) })).command).toBe('off');
+  });
+
+  it('turns off for a wind alert in effect now or starting within the look-ahead', () => {
+    expect(decide(input({ snapshot: snapshot({ alerts: [alert(-60, 60)] }) })).command).toBe('off');
+    expect(decide(input({ snapshot: snapshot({ alerts: [alert(120, 600)] }) })).command).toBe(
+      'off',
+    );
+  });
+
+  it('ignores an alert that has ended or starts after the look-ahead', () => {
+    expect(decide(input({ snapshot: snapshot({ alerts: [alert(-300, -1)] }) })).command).toBeNull();
+    expect(decide(input({ snapshot: snapshot({ alerts: [alert(181, 600)] }) })).command).toBeNull();
+  });
+
+  it('fails safe with no weather data at all', () => {
+    const d = decide(input({ snapshot: null }));
+    expect(d.command).toBe('off');
+    expect(d.reasons.join(' ')).toMatch(/no weather data/i);
+  });
+
+  it('fails safe when the last fetch is older than the stale limit', () => {
+    // Default 180 min.
+    const d = decide(input({ snapshot: snapshot({ fetchedAt: at(-181) }) }));
+    expect(d.command).toBe('off');
+    expect(d.reasons.join(' ')).toMatch(/stale/i);
+    expect(decide(input({ snapshot: snapshot({ fetchedAt: at(-180) }) })).command).toBeNull();
+  });
+
+  it('fails safe when the forecast itself was issued too long ago', () => {
+    // Default 720 min.
+    const d = decide(input({ snapshot: snapshot({ forecastIssuedAt: at(-721) }) }));
+    expect(d.command).toBe('off');
+  });
+
+  it('fails safe when the forecast does not cover the whole look-ahead', () => {
+    const gust = series(8).filter((p) => p.start.getTime() !== at(60).getTime());
+    const d = decide(input({ snapshot: snapshot({ gust }) }));
+    expect(d.command).toBe('off');
+    expect(d.reasons.join(' ')).toMatch(/gap|cover/i);
+  });
+
+  it('turns off when the outlet state is unknown', () => {
+    const d = decide(input({ outletOn: null, snapshot: snapshot({ gust: series(25) }) }));
+    expect(d.command).toBe('off');
+  });
+
+  it('leaves an outlet the schedule already turned off alone, and takes no hold', () => {
+    const d = decide(input({ outletOn: false, snapshot: snapshot({ gust: series(25) }) }));
+    expect(d.command).toBeNull();
+    expect(d.hold).toBeNull();
+  });
+
+  it('turns it off again, keeping the original hold, when something turns it on in wind', () => {
+    const hold = { since: at(-120) };
+    const d = decide(input({ outletOn: true, hold, snapshot: snapshot({ gust: series(25) }) }));
+    expect(d.command).toBe('off');
+    expect(d.hold).toEqual(hold);
+  });
+});
+
+describe('decide: turning back on', () => {
+  const held = (minutesAgo: number) => ({
+    outletOn: false,
+    hold: { since: at(-minutesAgo) },
+  });
+
+  it('turns back on when calm, inside the window, after the minimum time off', () => {
+    // Defaults: restore below 15 mph gusts and 10 mph sustained, after 60 min off.
+    const d = decide(input(held(60)));
+    expect(d.command).toBe('on');
+    expect(d.hold).toBeNull();
+  });
+
+  it('waits out the minimum time off', () => {
+    const d = decide(input(held(59)));
+    expect(d.command).toBeNull();
+    expect(d.hold).toEqual({ since: at(-59) });
+  });
+
+  it('keeps holding between the restore and shutoff thresholds (hysteresis)', () => {
+    const d = decide(input({ ...held(120), snapshot: snapshot({ gust: series(17) }) }));
+    expect(d.command).toBeNull();
+    expect(d.assessment).toBe('between');
+    expect(d.hold).toEqual({ since: at(-120) });
+  });
+
+  it('never turns on outside the schedule window, and releases the hold there', () => {
+    const d = decide(input({ ...held(120), windowOpen: false }));
+    expect(d.command).toBeNull();
+    expect(d.hold).toBeNull();
+  });
+
+  it('does not restore while alerts are unknown', () => {
+    const d = decide(input({ ...held(120), snapshot: snapshot({ alerts: null }) }));
+    expect(d.command).toBeNull();
+    expect(d.hold).toEqual({ since: at(-120) });
+  });
+
+  it('never turns on an outlet the server did not turn off', () => {
+    const d = decide(input({ outletOn: false, hold: null }));
+    expect(d.command).toBeNull();
+  });
+
+  it('drops the hold once the outlet is seen on and it is not windy', () => {
+    const d = decide(input({ outletOn: true, hold: { since: at(-10) } }));
+    expect(d.command).toBeNull();
+    expect(d.hold).toBeNull();
+  });
+});

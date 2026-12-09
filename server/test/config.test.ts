@@ -38,6 +38,8 @@ describe('loadConfig', () => {
       minOffMinutes: 60,
       staleFailsafeMinutes: 180,
       pollMinutes: 15,
+      measuredMaxAgeMinutes: 90,
+      forecastMaxAgeMinutes: 720,
     });
   });
 
@@ -47,6 +49,15 @@ describe('loadConfig', () => {
       loadConfig({ ...REQUIRED, WEATHER_REQUEST_TIMEOUT_SECONDS: '5' }).weatherRequestTimeoutMs,
     ).toBe(5_000);
     expect(loadConfig(REQUIRED).observationStation).toBe('KBDU');
+  });
+
+  it('requires two request timeouts (NWS, then the fallback) to fit in one poll interval', () => {
+    const problems = problemsOf({
+      ...REQUIRED,
+      WEATHER_POLL_MINUTES: '1',
+      WEATHER_REQUEST_TIMEOUT_SECONDS: '30',
+    });
+    expect(problems).toContain('WEATHER_REQUEST_TIMEOUT_SECONDS');
   });
 
   it('rejects a station id that is not an ICAO-style 4-character id', () => {
