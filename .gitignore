@@ -19,3 +19,5 @@ certs/
 # scripts/update.sh output on the LAN host
 update.log
 .update-rejected
+.update.lock
+.update-behind

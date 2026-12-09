@@ -19,7 +19,7 @@ wait_healthy() {
   local seconds="$1" url
   for _ in $(seq 1 $((seconds / 2))); do
     url="$(health_url || true)"
-    if [[ -n "$url" ]] && curl -fsS "$url" >/dev/null 2>&1; then
+    if [[ -n "$url" ]] && curl -fsS --max-time 5 "$url" >/dev/null 2>&1; then
       return 0
     fi
     sleep 2

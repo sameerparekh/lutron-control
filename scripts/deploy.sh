@@ -31,7 +31,7 @@ if ! docker compose pull lutron-control; then
   exit 1
 fi
 docker compose up -d --no-build lutron-control
-rm -f .update-rejected # a deliberate deploy supersedes earlier automatic rejections
+rm -f .update-rejected .update-behind # a deliberate deploy supersedes earlier automatic state
 
 # Auto-update: every 5 minutes, pull :latest and restart if CI published a new image.
 # Idempotent: replaces this script's own crontab line and leaves every other entry alone.
