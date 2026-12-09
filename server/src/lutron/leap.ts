@@ -16,7 +16,7 @@ export interface LeapTls {
 }
 
 export interface LeapOptions {
-  /** Per-request timeout (config: WEATHER_REQUEST_TIMEOUT_SECONDS is the weather twin). */
+  /** Per-request timeout (config: LUTRON_REQUEST_TIMEOUT_SECONDS). */
   requestTimeoutMs: number;
   /** Injected so tests fire timeouts by hand; defaults to AbortSignal.timeout. */
   timeoutSignal?: (ms: number) => AbortSignal;
@@ -66,7 +66,12 @@ export class LeapConnection extends EventEmitter<LeapConnectionEvents> {
     socket.on('close', () => this.shutdown(new Error('LEAP connection closed')));
   }
 
-  static connect(host: string, port: number, tls: LeapTls, options: LeapOptions): Promise<LeapConnection> {
+  static connect(
+    host: string,
+    port: number,
+    tls: LeapTls,
+    options: LeapOptions,
+  ): Promise<LeapConnection> {
     return new Promise((resolve, reject) => {
       const socket = tlsConnect({
         host,
@@ -79,7 +84,9 @@ export class LeapConnection extends EventEmitter<LeapConnectionEvents> {
         checkServerIdentity: () => undefined,
         rejectUnauthorized: true,
       });
-      const signal = (options.timeoutSignal ?? ((ms) => AbortSignal.timeout(ms)))(options.requestTimeoutMs);
+      const signal = (options.timeoutSignal ?? ((ms) => AbortSignal.timeout(ms)))(
+        options.requestTimeoutMs,
+      );
       const onAbort = () => {
         socket.destroy();
         reject(new Error(`LEAP connect to ${host}:${port} timed out`));
@@ -163,7 +170,9 @@ export class LeapConnection extends EventEmitter<LeapConnectionEvents> {
     this.closed = true;
     for (const p of this.pending.values()) {
       p.cleanup();
-      p.reject(err.message.includes('closed') ? err : new Error(`LEAP connection closed: ${err.message}`));
+      p.reject(
+        err.message.includes('closed') ? err : new Error(`LEAP connection closed: ${err.message}`),
+      );
     }
     this.pending.clear();
     this.socket.destroy();

@@ -77,7 +77,10 @@ export async function setZoneOn(conn: LeapConnection, id: string, on: boolean): 
  * Calls back whenever the bridge pushes a zone's status on its own, which Caséta does for every
  * change (a schedule, the app, a Pico, our own command). Returns a function that unsubscribes.
  */
-export function onZoneStatus(conn: LeapConnection, cb: (zoneId: string, on: boolean) => void): () => void {
+export function onZoneStatus(
+  conn: LeapConnection,
+  cb: (zoneId: string, on: boolean) => void,
+): () => void {
   const listener = (msg: LeapMessage) => {
     if (msg.Header.MessageBodyType !== 'OneZoneStatus') return;
     const parsed = zoneStatusBody.safeParse(msg.Body);
