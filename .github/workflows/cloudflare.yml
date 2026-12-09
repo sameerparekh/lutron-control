@@ -15,9 +15,11 @@ on:
 permissions:
   contents: read
 
-# Never run two Terraform jobs against the same state at once, and never cancel an apply mid-way.
+# One run per branch, never cancelled mid-way. Plans and applies on different branches may overlap;
+# the HCP Terraform state lock (-lock-timeout=5m) serialises them. A single shared group would let a
+# later PR plan replace a pending apply on main, since GitHub keeps only one pending run per group.
 concurrency:
-  group: cloudflare-terraform
+  group: cloudflare-terraform-${{ github.ref }}
   cancel-in-progress: false
 
 defaults:
@@ -49,7 +51,7 @@ jobs:
       # error, so validate runs without them.
       TF_CLOUD_ORGANIZATION: ${{ vars.TF_CLOUD_ORGANIZATION }}
       TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-      TF_VAR_allowed_emails: ${{ vars.ACCESS_ALLOWED_EMAILS }}
+      TF_VAR_allowed_emails: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     runs-on: ubuntu-latest
     steps:
@@ -85,7 +87,7 @@ jobs:
       # error, so validate runs without them.
       TF_CLOUD_ORGANIZATION: ${{ vars.TF_CLOUD_ORGANIZATION }}
       TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-      TF_VAR_allowed_emails: ${{ vars.ACCESS_ALLOWED_EMAILS }}
+      TF_VAR_allowed_emails: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     runs-on: ubuntu-latest
     steps:

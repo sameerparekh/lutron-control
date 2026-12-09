@@ -6,7 +6,7 @@ Terraform here gives lutron-control its own Cloudflare Tunnel, a public hostname
 |---|---|
 | `versions.tf` | Terraform and provider versions, HCP Terraform workspace `lutron-control-cloudflare`. |
 | `main.tf` | Tunnel `lutron-control`, its ingress (hostname → `origin_service`, everything else 404), the proxied CNAME, the Access policy and application. |
-| `variables.tf`, `terraform.tfvars` | Inputs. Zone, hostname and origin are committed; the account ID and email allow-list come from repo variables. |
+| `variables.tf`, `terraform.tfvars` | Inputs. Zone, hostname and origin are committed; the account ID comes from a repo variable and the email allow-list from a repo secret. |
 | `outputs.tf` | `tunnel_token` (sensitive), `tunnel_id`, `url`, `access_aud`. |
 | `host/` | How plex runs cloudflared for this tunnel: `compose.yaml` (container) or `cloudflared-lutron-control.service` (systemd). |
 
@@ -40,9 +40,9 @@ The WifiHaven tunnel on the same host is not in this config. Terraform only mana
    | secret | `TF_API_TOKEN` | the HCP Terraform token from step 1 |
    | variable | `TF_CLOUD_ORGANIZATION` | HCP organization name |
    | variable | `CLOUDFLARE_ACCOUNT_ID` | 32-character account ID (dashboard sidebar) |
-   | variable | `ACCESS_ALLOWED_EMAILS` | JSON list, e.g. `["a@example.com","b@example.com"]` |
+   | secret | `ACCESS_ALLOWED_EMAILS` | JSON list, e.g. `["a@example.com","b@example.com"]` |
 
-   The email allow-list is a repo variable rather than a committed file because this repo is public.
+   The email allow-list is a secret, not a committed file or a plain variable, because this repo and its Actions logs are public: GitHub masks secrets in logs but prints variables. `allowed_emails` is also `sensitive`, so plans don't print the addresses.
 5. **`terraform.tfvars`:** set `zone_name` and `hostname`. `plan` fails until they are real values.
 
 ## Getting the tunnel token
@@ -62,7 +62,7 @@ The token lets anyone run a connector for this tunnel, so treat it like the LEAP
 
 ## Running cloudflared on plex
 
-Run **one** of these, next to WifiHaven's cloudflared. Each tunnel has its own connector process; they don't share config, tokens or ports. Both pin this connector's metrics server to `127.0.0.1:20249`, so it can't collide with WifiHaven's (cloudflared's own default is the first free port in 20241–20245, or 60123 in the Docker image).
+Run **one** of these, next to WifiHaven's cloudflared. Each tunnel has its own connector process; they don't share config, tokens or ports. Both pin this connector's metrics server to `127.0.0.1:20249`, so it can't collide with WifiHaven's. Unpinned, cloudflared picks the first free port in 20241–20245 ([Cloudflare: tunnel metrics](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/monitor-tunnels/metrics/)); in a container it binds `0.0.0.0`, which with host networking would publish metrics to the LAN. Pinning to localhost avoids both.
 
 **Container (recommended; plex already runs everything in Docker):**
 

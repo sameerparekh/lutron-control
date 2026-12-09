@@ -25,8 +25,9 @@ variable "origin_service" {
 }
 
 variable "allowed_emails" {
-  description = "Emails Cloudflare Access lets in. Kept out of this public repo: CI passes the ACCESS_ALLOWED_EMAILS repo variable (a JSON list)."
+  description = "Emails Cloudflare Access lets in. Kept out of this public repo and its Actions logs: CI passes the ACCESS_ALLOWED_EMAILS repo secret (a JSON list), and sensitive keeps plan output from printing it."
   type        = list(string)
+  sensitive   = true
 
   validation {
     condition     = length(var.allowed_emails) > 0 && alltrue([for e in var.allowed_emails : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", e))])

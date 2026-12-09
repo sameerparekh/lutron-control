@@ -15,8 +15,8 @@ services:
     network_mode: host
     # cloudflared reads the token from TUNNEL_TOKEN; .env is gitignored and stays on the host.
     env_file: .env
-    # The metrics/readiness server binds 127.0.0.1 on the first free port in 20241-20245, so it
-    # cannot clash with WifiHaven's cloudflared. Pin it here so the healthcheck can find it.
+    # Pin the metrics/readiness server to localhost and a port of its own, so it neither clashes with
+    # WifiHaven's cloudflared nor (in a container, default 0.0.0.0) shows up on the LAN. See README.md.
     command: tunnel --no-autoupdate --metrics 127.0.0.1:20249 run
     healthcheck:
       test: ['CMD', 'cloudflared', 'tunnel', '--metrics', '127.0.0.1:20249', 'ready']
