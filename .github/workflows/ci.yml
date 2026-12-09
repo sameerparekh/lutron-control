@@ -68,7 +68,10 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository_owner }}/lutron-control
     steps:
       - uses: actions/checkout@v4
-      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
       - name: Build and push :latest and :sha-<commit>
         run: |
           docker build \
