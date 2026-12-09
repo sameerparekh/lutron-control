@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Pre-push (<30s): typecheck, lint and deferral-marker checks. Tests run in CI.
+set -euo pipefail
+npm run --silent typecheck
+npm run --silent lint
+.github/scripts/check-todos.sh
