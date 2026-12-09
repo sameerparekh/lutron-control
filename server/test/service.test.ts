@@ -379,6 +379,17 @@ describe('service loop', () => {
     expect(bridge.levels.get(ZONE)).toBe(0);
   });
 
+  it('still turns the outlet off when the state directory cannot be written, and says so', async () => {
+    const file = join(stateDir, 'not-a-dir');
+    writeFileSync(file, '');
+    const { app } = await start({ STATE_DIR: join(file, 'state') }); // ENOTDIR
+    expect(logs.some((l) => l.level === 'error' && /state/i.test(l.msg))).toBe(true);
+    net.windScale = 2;
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    expect((await status(app)).stateError).toMatch(/not-a-dir/);
+  });
+
   it('serves the status page with the dry-run banner', async () => {
     const { app } = await start({ DRY_RUN: 'true' });
     await controller.tick();

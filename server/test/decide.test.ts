@@ -55,6 +55,7 @@ function input(o: Partial<DecideInput> = {}): DecideInput {
     outletOn: true,
     hold: null,
     windowOpen: true,
+    windowOpenedAt: at(-600),
     wind,
     ...o,
   };
@@ -205,6 +206,14 @@ describe('decide: turning back on', () => {
     const d = decide(input({ ...held(120), windowOpen: false }));
     expect(d.command).toBeNull();
     expect(d.hold).toBeNull();
+  });
+
+  it('releases a hold from before the current schedule window opened, instead of restoring', () => {
+    // Held during an earlier window (e.g. the server was down across the 22:00 close).
+    const d = decide(input({ ...held(700), windowOpenedAt: at(-600) }));
+    expect(d.command).toBeNull();
+    expect(d.hold).toBeNull();
+    expect(d.reasons.join(' ')).toMatch(/earlier schedule window/);
   });
 
   it('does not restore while alerts are unknown', () => {
