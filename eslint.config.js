@@ -29,6 +29,14 @@ export default tseslint.config(
           selector: "NewExpression[callee.name='Date'][arguments.length=0]",
           message: 'Use the injected Clock (server/src/clock.ts), not new Date().',
         },
+        {
+          selector: "CallExpression[callee.name='Date']",
+          message: 'Use the injected Clock (server/src/clock.ts), not Date().',
+        },
+        {
+          selector: "CallExpression[callee.object.name='performance'][callee.property.name='now']",
+          message: 'Use the injected Clock (server/src/clock.ts), not performance.now().',
+        },
       ],
     },
   },

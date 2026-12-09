@@ -10,4 +10,4 @@ A feature that needs config fails **loudly** when the config is missing or inval
 - **App-specific cases:**
   - A configured outlet zone name that the bridge does not have is a **boot failure**, never a server that runs and controls nothing.
   - Missing or unreadable LEAP certificates are a boot failure.
-  - Weather data that can't be fetched is logged, shown on the status page, and after `STALE_FAILSAFE_MINUTES` turns the outlet off. It never silently leaves the last decision in place forever.
+  - Weather data that can't be fetched is logged, shown on the status page, and after `WEATHER_STALE_FAILSAFE_MINUTES` turns the outlet off. It never silently leaves the last decision in place forever.

@@ -34,7 +34,9 @@ Every PR gets this review from a **separate agent**, not the author, before merg
 - Missing or invalid config fails loudly at boot (`docs/process/no-dark-by-default.md`). A silent fallback that disables a feature is a BLOCKER.
 - A new knob lives in `server/src/config.ts` with a comment and is documented in `.env.example`.
 
-## 5. Secrets
+## 5. Secrets and exposure
+
+- The server binds all LAN interfaces by default and has no auth yet. An endpoint that can switch the outlet needs auth or a loopback-only bind decided in the same PR: SHOULD-FIX at least.
 
 - No certificates, keys, `.env` files or bridge addresses committed (`docs/process/secrets.md`). BLOCKER.
 
