@@ -28,15 +28,16 @@ const EnvSchema = z.object({
   LATITUDE: coordinate(90),
   LONGITUDE: coordinate(180),
   /**
-   * NWS station whose measured wind is checked, e.g. KBDU (Boulder Municipal Airport). NWS uses
-   * 4-character ICAO-style ids (see the recorded nws-kbdu-latest.json fixture).
+   * NWS station whose measured wind is checked, e.g. KBDU (Boulder Municipal Airport). The
+   * 4-character pattern is our own sanity check, matching ids like KBDU.
    */
   NWS_OBSERVATION_STATION: z
     .string()
     .regex(/^[A-Z0-9]{4}$/, 'must be a 4-character station id like KBDU'),
   /**
    * Per-request timeout for weather calls, so a hung call falls back instead of holding up the
-   * poll. Capped at 2 minutes so one call can never eat most of a poll interval.
+   * poll. Three in a row (points lookup, grid, then the fallback) must fit in one poll
+   * interval; checked below. The 120 s cap is a sanity ceiling: no weather API needs longer.
    */
   WEATHER_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().positive().max(120).default(15),
   /** api.weather.gov rejects requests without an identifying User-Agent. */
@@ -62,6 +63,10 @@ const EnvSchema = z.object({
   WEATHER_STALE_FAILSAFE_MINUTES: minutes(180),
   /** How often weather is fetched and the rule evaluated. Must be shorter than the failsafe. */
   WEATHER_POLL_MINUTES: minutes(15),
+  /** A measured reading older than this is ignored, so an old calm reading never masks wind. */
+  WIND_MEASURED_MAX_AGE_MINUTES: minutes(90),
+  /** A forecast issued longer ago than this counts as stale data, even if the fetch succeeded. */
+  WEATHER_FORECAST_MAX_AGE_MINUTES: minutes(720),
   HOST: z.string().min(1).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
@@ -76,6 +81,8 @@ export interface WindConfig {
   minOffMinutes: number;
   staleFailsafeMinutes: number;
   pollMinutes: number;
+  measuredMaxAgeMinutes: number;
+  forecastMaxAgeMinutes: number;
 }
 
 export interface Config {
@@ -125,6 +132,13 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if (stale !== undefined && lookahead !== undefined && stale > lookahead) {
     problems.push('WEATHER_STALE_FAILSAFE_MINUTES: must not exceed WIND_LOOKAHEAD_MINUTES');
   }
+  const timeout = field('WEATHER_REQUEST_TIMEOUT_SECONDS');
+  const poll = field('WEATHER_POLL_MINUTES');
+  if (timeout !== undefined && poll !== undefined && 3 * timeout >= poll * 60) {
+    problems.push(
+      'WEATHER_REQUEST_TIMEOUT_SECONDS: three timeouts (points, grid, fallback) must fit in WEATHER_POLL_MINUTES',
+    );
+  }
   if (!parsed.success || problems.length > 0) throw new ConfigError(problems);
   const e = parsed.data;
 
@@ -148,6 +162,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       minOffMinutes: e.WIND_MIN_OFF_MINUTES,
       staleFailsafeMinutes: e.WEATHER_STALE_FAILSAFE_MINUTES,
       pollMinutes: e.WEATHER_POLL_MINUTES,
+      measuredMaxAgeMinutes: e.WIND_MEASURED_MAX_AGE_MINUTES,
+      forecastMaxAgeMinutes: e.WEATHER_FORECAST_MAX_AGE_MINUTES,
     },
     host: e.HOST,
     port: e.PORT,
