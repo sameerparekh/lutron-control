@@ -50,7 +50,8 @@ jobs:
           out=$(docker run --rm lutron-control:ci 2>&1); code=$?
           echo "$out"
           test "$code" -ne 0 && echo "$out" | grep -q LUTRON_BRIDGE_HOST
-      - run: docker compose config --quiet
+      # .env is gitignored; the example stands in for it so compose can resolve env_file.
+      - run: cp .env.example .env && docker compose config --quiet
         env: { LUTRON_CERT_DIR: /tmp }
 
   # Single required status check for branch protection (scripts/branch-protection.sh).

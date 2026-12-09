@@ -28,3 +28,5 @@ scripts/deploy.sh
 ```
 
 `deploy.sh` pulls `main`, rebuilds the image, restarts the container (`restart: unless-stopped`) and waits for `/api/health`. The status page is at `http://plex.lan:8080/`. It starts in dry run (`DRY_RUN=true`): it decides and logs but sends nothing. Set `DRY_RUN=false` in `.env` and run `deploy.sh` again to go live.
+
+While the container is down or crash-looping, nothing guards the outlet: it keeps its last state until the Lutron app's own program turns it off at 22:00. `deploy.sh` says so when the server doesn't come up healthy; if it is windy, turn the outlet off in the Lutron app.
