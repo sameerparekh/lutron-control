@@ -7,8 +7,16 @@ import type { LeapConnection } from './leap.js';
  * as recorded from the owner's bridge (server/test/fixtures/lutron/schedule/):
  * /timeclock → /timeclock/{id}/timeclockevent → each event's /programmingmodel → its /preset →
  * the preset's /presetassignment entries, whose AffectedZone and Level say what the event does.
- * Anything it cannot account for fails the whole read, so the caller fails safe.
+ * A failed read, or an event for the zone it cannot place in time, fails the whole read, so the
+ * caller fails safe. An event whose program has no preset can't set a zone level and is ignored,
+ * by name, so the status shows it.
  */
+
+export interface ZoneScheduleRead {
+  events: ZoneEvent[];
+  /** Events skipped because their programming model has no preset, with the model type. */
+  ignored: string[];
+}
 
 const href = z.object({ href: z.string() });
 
@@ -52,9 +60,12 @@ const presetAssignmentBody = z.object({
   PresetAssignment: z.object({ AffectedZone: href, Level: z.number() }),
 });
 
-/** "-1:00:00", "-30:00", "30:00" (as the bridge writes them) → signed minutes. */
+/**
+ * "-1:00:00", "-30:00", "30:00" → signed minutes. All three were recorded from the owner's bridge
+ * (events 16/29, 24 and 27; server/test/lutron.test.ts): H:MM:SS, or MM:SS when under an hour.
+ */
 export function parseOffset(text: string | undefined): number {
-  if (text === undefined) return 0;
+  if (text === undefined) throw new Error('astronomic event has no offset');
   const m = /^(-?)(?:(\d+):)?(\d{1,2}):(\d{2})$/.exec(text);
   if (!m) throw new Error(`unrecognised astronomic offset "${text}"`);
   const minutes = Number(m[2] ?? 0) * 60 + Number(m[3]) + Number(m[4]) / 60;
@@ -89,10 +100,14 @@ async function read<T>(conn: LeapConnection, url: string, schema: z.ZodType<T>):
 }
 
 /** The events of the bridge's timeclocks that set zone `zoneId`, in the bridge's order. */
-export async function readZoneSchedule(conn: LeapConnection, zoneId: string): Promise<ZoneEvent[]> {
+export async function readZoneSchedule(
+  conn: LeapConnection,
+  zoneId: string,
+): Promise<ZoneScheduleRead> {
   const zoneHref = `/zone/${zoneId}`;
   const { Timeclocks } = await read(conn, '/timeclock', timeclocksBody);
   const events: ZoneEvent[] = [];
+  const ignored: string[] = [];
   for (const clock of Timeclocks) {
     const { TimeclockEvents } = await read(conn, `${clock.href}/timeclockevent`, eventsBody);
     for (const e of TimeclockEvents) {
@@ -102,7 +117,8 @@ export async function readZoneSchedule(conn: LeapConnection, zoneId: string): Pr
         programmingModelBody,
       );
       if (!pm.Preset) {
-        throw new Error(`schedule event "${e.Name}" has no preset (${pm.ProgrammingModelType})`);
+        ignored.push(`${e.Name} (${pm.ProgrammingModelType}, no preset)`);
+        continue;
       }
       const { Preset } = await read(conn, pm.Preset.href, presetBody);
       const levels: number[] = [];
@@ -119,5 +135,5 @@ export async function readZoneSchedule(conn: LeapConnection, zoneId: string): Pr
       });
     }
   }
-  return events;
+  return { events, ignored };
 }

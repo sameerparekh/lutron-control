@@ -87,6 +87,8 @@ export interface Status {
     closesAt: string | null;
     /** The events that switch the outlet; empty until a read succeeds (window stays closed). */
     events: ZoneEvent[];
+    /** Timeclock events skipped because their program has no preset (lutron/schedule.ts). */
+    ignored: string[];
     readAt: string | null;
     /** Why the latest read failed, or null. */
     error: string | null;
@@ -151,6 +153,7 @@ export function createController({
    */
   let usingOutlet = false;
   let scheduleEvents: ZoneEvent[] = [];
+  let scheduleIgnored: string[] = [];
   let scheduleReadAt: Date | null = null;
   let scheduleAttemptAt: Date | null = null;
   let scheduleError: string | null = null;
@@ -210,7 +213,7 @@ export function createController({
    * succeeded. A failed re-read keeps the last schedule read; with none, the window stays closed
    * and the server never turns the outlet back on (fail safe).
    */
-  async function refreshSchedule() {
+  async function refreshSchedule(): Promise<void> {
     const now = clock.now();
     const due =
       scheduleReadAt === null ||
@@ -220,13 +223,16 @@ export function createController({
     scheduleAttemptAt = now;
     try {
       usingOutlet = true;
-      scheduleEvents = await outlet.readSchedule().finally(() => (usingOutlet = false));
+      const read = await outlet.readSchedule().finally(() => (usingOutlet = false));
       if (scheduleReadAt === null || scheduleError !== null) {
+        const skipped = read.ignored.length ? `; ignored ${read.ignored.join(', ')}` : '';
         logger.info(
-          { events: scheduleEvents },
-          `read the Lutron schedule: ${scheduleEvents.length} event(s) switch the outlet`,
+          { events: read.events, ignored: read.ignored },
+          `read the Lutron schedule: ${read.events.length} event(s) switch the outlet${skipped}`,
         );
       }
+      scheduleEvents = read.events;
+      scheduleIgnored = read.ignored;
       scheduleReadAt = now;
       scheduleError = null;
     } catch (e) {
@@ -340,6 +346,7 @@ export function createController({
       serial(async () => {
         await refreshWeather();
         await readOutlet();
+        // Before deciding: a hold must never be judged against a schedule not yet read.
         await refreshSchedule();
         await evaluate('poll');
       }),
@@ -417,6 +424,7 @@ export function createController({
           opensAt: window.opensAt ? iso(window.opensAt) : null,
           closesAt: window.closesAt ? iso(window.closesAt) : null,
           events: scheduleEvents,
+          ignored: scheduleIgnored,
           readAt: scheduleReadAt ? iso(scheduleReadAt) : null,
           error: scheduleError,
         },

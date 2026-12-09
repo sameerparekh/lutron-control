@@ -1,8 +1,7 @@
 import type { Logger } from '../service/controller.js';
 import { findZone, listZones, onZoneStatus, readZoneOn, setZoneOn, type Zone } from './bridge.js';
 import { LeapConnection, type LeapTls } from './leap.js';
-import { readZoneSchedule } from './schedule.js';
-import type { ZoneEvent } from '../rules/schedule.js';
+import { readZoneSchedule, type ZoneScheduleRead } from './schedule.js';
 
 export { UnknownZoneError } from './bridge.js';
 
@@ -15,7 +14,7 @@ export interface Outlet {
   read(): Promise<boolean>;
   set(on: boolean): Promise<void>;
   /** The Lutron app's timeclock events that switch this zone (read-only). */
-  readSchedule(): Promise<ZoneEvent[]>;
+  readSchedule(): Promise<ZoneScheduleRead>;
   close(): void;
 }
 
