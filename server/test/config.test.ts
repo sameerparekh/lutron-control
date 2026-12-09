@@ -29,10 +29,10 @@ describe('loadConfig', () => {
   it('applies the conservative wind defaults from docs/plan.md', () => {
     const c = loadConfig(REQUIRED);
     expect(c.wind).toEqual({
-      offGustMph: 25,
+      offGustMph: 20,
       offSustainedMph: 15,
-      onGustMph: 20,
-      onSustainedMph: 12,
+      onGustMph: 15,
+      onSustainedMph: 10,
       lookaheadMinutes: 180,
       minOffMinutes: 60,
       staleFailsafeMinutes: 180,
@@ -49,7 +49,7 @@ describe('loadConfig', () => {
   it('rejects restore thresholds that are not below the shutoff thresholds', () => {
     const problems = problemsOf({
       ...REQUIRED,
-      WIND_ON_GUST_MPH: '25',
+      WIND_ON_GUST_MPH: '20',
       WIND_ON_SUSTAINED_MPH: '16',
     });
     expect(problems).toContain('WIND_ON_GUST_MPH');
@@ -66,5 +66,28 @@ describe('loadConfig', () => {
     const c = loadConfig(REQUIRED);
     expect(c.host).toBe('0.0.0.0');
     expect(c.port).toBe(8080);
+  });
+
+  it('rejects blank coordinates instead of reading them as 0', () => {
+    const problems = problemsOf({ ...REQUIRED, LATITUDE: '', LONGITUDE: ' ' });
+    expect(problems).toContain('LATITUDE');
+    expect(problems).toContain('LONGITUDE');
+  });
+
+  it('reports threshold-order problems together with other invalid values', () => {
+    const problems = problemsOf({ ...REQUIRED, PORT: 'abc', WIND_ON_GUST_MPH: '30' });
+    expect(problems).toContain('PORT');
+    expect(problems).toContain('WIND_ON_GUST_MPH');
+  });
+
+  it('requires poll < stale failsafe <= look-ahead, so the forecast always covers a stale gap', () => {
+    const tooStale = problemsOf({
+      ...REQUIRED,
+      WEATHER_STALE_FAILSAFE_MINUTES: '1440',
+      WIND_LOOKAHEAD_MINUTES: '60',
+    });
+    expect(tooStale).toContain('WEATHER_STALE_FAILSAFE_MINUTES');
+    const slowPoll = problemsOf({ ...REQUIRED, WEATHER_POLL_MINUTES: '180' });
+    expect(slowPoll).toContain('WEATHER_POLL_MINUTES');
   });
 });
