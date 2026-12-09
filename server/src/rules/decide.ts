@@ -39,6 +39,13 @@ export interface Decision {
 
 const MINUTE = 60_000;
 
+/** At or above the gust shutoff threshold. Also used to flag values on the status page. */
+export const gustOver = (mph: number | null, c: WindConfig): boolean =>
+  mph !== null && mph >= c.offGustMph;
+/** At or above the sustained-wind shutoff threshold. */
+export const sustainedOver = (mph: number | null, c: WindConfig): boolean =>
+  mph !== null && mph >= c.offSustainedMph;
+
 interface Wind {
   assessment: Assessment;
   gustMph: number | null;
@@ -89,13 +96,13 @@ function assess(snapshot: WindSnapshot | null, now: Date, c: WindConfig): Wind {
   const gustMph = max([forecastGust, ...readings.map((r) => r.gustMph)]);
   const sustainedMph = max([forecastSustained, ...readings.map((r) => r.sustainedMph)]);
 
-  if (gustMph !== null && gustMph >= c.offGustMph) {
+  if (gustOver(gustMph, c)) {
     unsafe = true;
-    reasons.push(`gusts ${gustMph.toFixed(0)} mph ≥ ${c.offGustMph}`);
+    reasons.push(`gusts ${gustMph!.toFixed(0)} mph ≥ ${c.offGustMph}`);
   }
-  if (sustainedMph !== null && sustainedMph >= c.offSustainedMph) {
+  if (sustainedOver(sustainedMph, c)) {
     unsafe = true;
-    reasons.push(`sustained ${sustainedMph.toFixed(0)} mph ≥ ${c.offSustainedMph}`);
+    reasons.push(`sustained ${sustainedMph!.toFixed(0)} mph ≥ ${c.offSustainedMph}`);
   }
   const active = (snapshot.alerts ?? []).filter((a) => a.ends > now && a.onset < end);
   if (active.length > 0) {

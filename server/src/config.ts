@@ -26,6 +26,8 @@ const EnvSchema = z.object({
   LUTRON_BRIDGE_PORT: z.coerce.number().int().min(1).max(65535).default(8081),
   /** How long the TLS connect, and then each LEAP request, may wait for the bridge. */
   LUTRON_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(60).default(10),
+  /** How often to retry a dropped bridge connection. */
+  LUTRON_RECONNECT_CHECK_SECONDS: z.coerce.number().int().min(5).max(3600).default(60),
   /** Directory with the LEAP pairing output (client.crt, client.key, bridge-ca.crt). */
   LUTRON_CERT_DIR: z.string().min(1),
   /** Zone name of the outlet that powers the inflatables. Unknown to the bridge = boot failure. */
@@ -133,6 +135,8 @@ export interface LutronConnectionConfig {
   bridgePort: number;
   certDir: string;
   requestTimeoutMs: number;
+  /** How often main reopens a dropped bridge connection, so pushes resume between polls. */
+  reconnectCheckMs: number;
 }
 
 export class ConfigError extends Error {
@@ -223,6 +227,7 @@ function lutronConnection(e: z.infer<typeof LutronSchema>): LutronConnectionConf
     bridgePort: e.LUTRON_BRIDGE_PORT,
     certDir: e.LUTRON_CERT_DIR,
     requestTimeoutMs: e.LUTRON_REQUEST_TIMEOUT_SECONDS * 1000,
+    reconnectCheckMs: e.LUTRON_RECONNECT_CHECK_SECONDS * 1000,
   };
 }
 
@@ -231,6 +236,7 @@ const LutronSchema = EnvSchema.pick({
   LUTRON_BRIDGE_PORT: true,
   LUTRON_CERT_DIR: true,
   LUTRON_REQUEST_TIMEOUT_SECONDS: true,
+  LUTRON_RECONNECT_CHECK_SECONDS: true,
 });
 
 /**

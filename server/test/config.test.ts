@@ -146,6 +146,7 @@ describe('Lutron connection config', () => {
       certDir: '/run/lutron-certs',
       zoneName: 'Garage Outdoor',
       requestTimeoutMs: 10_000,
+      reconnectCheckMs: 60_000,
     });
   });
 
@@ -161,6 +162,7 @@ describe('Lutron connection config', () => {
       bridgePort: 9000,
       certDir: '/c',
       requestTimeoutMs: 10_000,
+      reconnectCheckMs: 60_000,
     });
   });
 

@@ -17,6 +17,7 @@ A small server on the home LAN that acts as a local client of a **Lutron Caséta
 |---|---|
 | `server/` | Node 22, Fastify 5, zod. `src/app.ts` builds the app from injected deps (`config`, `clock`). |
 | `server/src/config.ts` | Every env var, threshold and interval, validated at boot. |
+| `server/src/weather/`, `rules/`, `lutron/`, `service/`, `web/` | Weather client, `decide` + schedule, LEAP client + outlet, the poll loop (`controller.ts`), the status page. |
 | `docs/process/` | One short file per rule below. |
 
 ## Running

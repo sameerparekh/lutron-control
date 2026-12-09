@@ -23,6 +23,8 @@ export class FakeBridge {
     ['1', 0],
     ['2', 0],
   ]);
+  /** When true, zone commands are refused, as a bridge in trouble might. */
+  rejectCommands = false;
   /** URLs the bridge reads but never answers, to exercise timeouts. */
   readonly silent = new Set<string>();
   private readonly sockets = new Set<TLSSocket>();
@@ -31,6 +33,11 @@ export class FakeBridge {
   constructor(private readonly certs: TestCerts) {}
 
   async start(): Promise<number> {
+    return this.startOn(0);
+  }
+
+  /** Listens on a given port (0 = any), so a test can restart "the same" bridge. */
+  async startOn(port: number): Promise<number> {
     this.server = createServer(
       {
         cert: this.certs.serverCert,
@@ -41,8 +48,13 @@ export class FakeBridge {
       },
       (socket) => this.accept(socket),
     );
-    await new Promise<void>((r) => this.server!.listen(0, '127.0.0.1', r));
+    await new Promise<void>((r) => this.server!.listen(port, '127.0.0.1', r));
     return (this.server.address() as AddressInfo).port;
+  }
+
+  /** The port it is listening on. */
+  port(): number {
+    return (this.server!.address() as AddressInfo).port;
   }
 
   async stop(): Promise<void> {
@@ -124,6 +136,9 @@ export class FakeBridge {
       return reply('ReadResponse', '200 OK', 'OneZoneStatus', this.zoneStatus(status[1]!));
     }
     const cmd = /^\/zone\/(\d+)\/commandprocessor$/.exec(url);
+    if (msg.CommuniqueType === 'CreateRequest' && cmd && this.rejectCommands) {
+      return reply('ExceptionResponse', '500 InternalServerError');
+    }
     if (msg.CommuniqueType === 'CreateRequest' && cmd && this.levels.has(cmd[1]!)) {
       const c = msg.Body?.Command;
       const level = c?.Parameter?.find((p) => p.Type === 'Level')?.Value;

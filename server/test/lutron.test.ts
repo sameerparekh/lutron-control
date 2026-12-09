@@ -224,4 +224,20 @@ describe('LEAP client against a fake Caséta bridge', () => {
     expect(seen).toEqual(['2']);
     expect(await readZoneOn(c, '2')).toBe(true);
   });
+
+  it('drops the connection when a request times out, so the next use reconnects', async () => {
+    const timeouts = manualTimeouts();
+    const c = await connect(timeouts);
+    let closed = false;
+    c.on('close', () => (closed = true));
+    bridge.silent.add('/zone/1/status');
+    const read = readZoneOn(c, '1');
+    await expect.poll(() => timeouts.pending.length).toBeGreaterThan(0);
+    timeouts.pending.at(-1)!.controller.abort();
+    await expect(read).rejects.toThrow(/timed out/);
+    // Closed at once, not when the socket finishes tearing down, so the caller's very next
+    // request goes to a new connection instead of the dead one.
+    expect(closed).toBe(true);
+    await expect(readZoneOn(c, '2')).rejects.toThrow(/closed/);
+  });
 });

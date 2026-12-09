@@ -1,0 +1,330 @@
+import type { Clock } from '../clock.js';
+import type { Config, WindConfig } from '../config.js';
+import type { Outlet } from '../lutron/outlet.js';
+import {
+  decide,
+  gustOver,
+  sustainedOver,
+  type Assessment,
+  type Decision,
+  type Hold,
+} from '../rules/decide.js';
+import { scheduleWindow } from '../rules/schedule.js';
+import type { WindSnapshot } from '../weather/client.js';
+import { maxInWindow } from '../weather/units.js';
+
+/** The slice of pino the service uses; Fastify's logger satisfies it. */
+export interface Logger {
+  info(obj: object, msg: string): void;
+  warn(obj: object, msg: string): void;
+  error(obj: object, msg: string): void;
+}
+
+export type Trigger = 'poll' | 'outlet-change' | 'reconnect';
+
+export interface LogEntry {
+  at: string;
+  trigger: Trigger;
+  assessment: Assessment;
+  command: Decision['command'];
+  /** False in dry run, or when the command failed. */
+  sent: boolean;
+  error: string | null;
+  gustMph: number | null;
+  sustainedMph: number | null;
+  reasons: string[];
+}
+
+/** What GET /api/status returns; the status page renders it. */
+export interface Status {
+  now: string;
+  dryRun: boolean;
+  outlet: {
+    zone: { id: string; name: string } | null;
+    on: boolean | null;
+    error: string | null;
+    lastChange: { on: boolean; at: string; by: 'server' | 'other' } | null;
+  };
+  decision: {
+    at: string;
+    assessment: Assessment;
+    command: Decision['command'];
+    gustMph: number | null;
+    sustainedMph: number | null;
+    /** At or above the shutoff thresholds (rules/decide.ts gustOver / sustainedOver). */
+    gustOver: boolean;
+    sustainedOver: boolean;
+    reasons: string[];
+    hold: { since: string } | null;
+  } | null;
+  thresholds: WindConfig;
+  weather: {
+    source: WindSnapshot['source'] | null;
+    fetchedAt: string | null;
+    forecastIssuedAt: string | null;
+    lastAttemptAt: string | null;
+    error: string | null;
+    measured: { at: string; sustainedMph: number | null; gustMph: number | null } | null;
+    alerts: { event: string; onset: string; ends: string }[] | null;
+  };
+  /** Hourly maxima for the next FORECAST_HOURS hours, from the current hour. */
+  forecast: {
+    start: string;
+    gustMph: number | null;
+    sustainedMph: number | null;
+    gustOver: boolean;
+    sustainedOver: boolean;
+  }[];
+  schedule: { open: boolean; opensAt: string; closesAt: string };
+  /** Decisions that sent a command or changed the assessment, newest first. */
+  log: LogEntry[];
+}
+
+export interface Controller {
+  /** One poll: fetch the weather, then decide and act. */
+  tick(): Promise<void>;
+  /** The bridge reported the outlet's state; re-decide on the wind already known. */
+  outletChanged(on: boolean): void;
+  /** The bridge connection (re)opened: read the outlet and re-decide, since pushes were missed. */
+  outletReconnected(): void;
+  status(): Status;
+}
+
+export interface ControllerDeps {
+  config: Config;
+  clock: Clock;
+  weather: { fetch(): Promise<WindSnapshot> };
+  outlet: Outlet;
+  logger: Logger;
+}
+
+/** Decision log entries kept in memory (lost on restart; docs/plan.md milestone 5). */
+export const LOG_SIZE = 200;
+/** Hours of forecast the status shows. Display only; decide() uses WIND_LOOKAHEAD_MINUTES. */
+export const FORECAST_HOURS = 12;
+const HOUR = 3_600_000;
+const iso = (d: Date) => d.toISOString();
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export function createController({
+  config,
+  clock,
+  weather,
+  outlet,
+  logger,
+}: ControllerDeps): Controller {
+  let snapshot: WindSnapshot | null = null;
+  let weatherError: string | null = null;
+  let lastAttemptAt: Date | null = null;
+  let outletOn: boolean | null = null;
+  let outletError: string | null = null;
+  let lastChange: Status['outlet']['lastChange'] = null;
+  /** The state we last commanded, so the push that confirms it is credited to the server. */
+  let expecting: boolean | null = null;
+  let hold: Hold | null = null;
+  /**
+   * True while a poll or a command is using the outlet. A connection it opens needs no resync:
+   * the poll reads and decides right after, and a command's confirming push re-decides.
+   */
+  let usingOutlet = false;
+  let last: { at: Date; decision: Decision } | null = null;
+  const log: LogEntry[] = [];
+  // Evaluations run one at a time, so a zone push can't interleave with a poll.
+  let queue: Promise<void> = Promise.resolve();
+  const serial = (job: () => Promise<void>) => {
+    queue = queue.then(job, job).catch((e: unknown) => {
+      logger.error({ err: e }, `evaluation failed: ${message(e)}`);
+    });
+    return queue;
+  };
+
+  function noteOutlet(on: boolean) {
+    // The first reading after boot is not a change anyone made.
+    if (outletOn !== null && on !== outletOn) {
+      lastChange = { on, at: iso(clock.now()), by: expecting === on ? 'server' : 'other' };
+    }
+    if (expecting === on) expecting = null;
+    outletOn = on;
+  }
+
+  async function refreshWeather() {
+    lastAttemptAt = clock.now();
+    try {
+      snapshot = await weather.fetch();
+      weatherError = null;
+    } catch (e) {
+      weatherError = message(e);
+      logger.warn({ err: e }, `weather fetch failed: ${weatherError}`);
+    }
+  }
+
+  async function readOutlet() {
+    try {
+      usingOutlet = true;
+      noteOutlet(await outlet.read().finally(() => (usingOutlet = false)));
+      outletError = null;
+    } catch (e) {
+      outletOn = null;
+      outletError = message(e);
+      logger.warn({ err: e }, `could not read the outlet: ${outletError}`);
+    }
+  }
+
+  async function evaluate(trigger: Trigger) {
+    const now = clock.now();
+    const window = scheduleWindow(now, config.schedule);
+    const decision = decide({
+      now,
+      snapshot,
+      outletOn,
+      hold,
+      windowOpen: window.open,
+      wind: config.wind,
+    });
+    hold = decision.hold;
+    let sent = false;
+    let error: string | null = null;
+    if (decision.command !== null) {
+      const on = decision.command === 'on';
+      const why = decision.reasons.join('; ');
+      if (config.dryRun) {
+        logger.info({ decision }, `dry run: would turn the outlet ${decision.command} (${why})`);
+      } else {
+        try {
+          expecting = on;
+          usingOutlet = true;
+          await outlet.set(on).finally(() => (usingOutlet = false));
+          noteOutlet(on);
+          outletError = null;
+          sent = true;
+          logger.info({ decision }, `turned the outlet ${decision.command} (${why})`);
+        } catch (e) {
+          expecting = null;
+          error = message(e);
+          outletError = error;
+          logger.error(
+            { err: e, decision },
+            `failed to turn the outlet ${decision.command}: ${error}`,
+          );
+        }
+      }
+    }
+    if (decision.command !== null || decision.assessment !== last?.decision.assessment) {
+      log.unshift({
+        at: iso(now),
+        trigger,
+        assessment: decision.assessment,
+        command: decision.command,
+        sent,
+        error,
+        gustMph: decision.gustMph,
+        sustainedMph: decision.sustainedMph,
+        reasons: decision.reasons,
+      });
+      log.length = Math.min(log.length, LOG_SIZE);
+    }
+    last = { at: now, decision };
+  }
+
+  function forecast(now: Date): Status['forecast'] {
+    const start = Math.floor(now.getTime() / HOUR) * HOUR;
+    return Array.from({ length: FORECAST_HOURS }, (_, i) => {
+      const from = new Date(start + i * HOUR);
+      const to = new Date(start + (i + 1) * HOUR);
+      const gustMph = snapshot ? maxInWindow(snapshot.gust, from, to) : null;
+      const sustainedMph = snapshot ? maxInWindow(snapshot.sustained, from, to) : null;
+      return {
+        start: iso(from),
+        gustMph,
+        sustainedMph,
+        gustOver: gustOver(gustMph, config.wind),
+        sustainedOver: sustainedOver(sustainedMph, config.wind),
+      };
+    });
+  }
+
+  return {
+    tick: () =>
+      serial(async () => {
+        await refreshWeather();
+        await readOutlet();
+        await evaluate('poll');
+      }),
+
+    outletChanged: (on) => {
+      void serial(async () => {
+        noteOutlet(on);
+        await evaluate('outlet-change');
+      });
+    },
+
+    outletReconnected: () => {
+      if (usingOutlet) return;
+      void serial(async () => {
+        await readOutlet();
+        // Before the first weather attempt (boot), there is nothing to judge yet: the first
+        // poll follows at once. Deciding now would fail safe and switch off for no reason.
+        if (lastAttemptAt !== null) await evaluate('reconnect');
+      });
+    },
+
+    status: () => {
+      const now = clock.now();
+      const window = scheduleWindow(now, config.schedule);
+      const zone = outlet.zone;
+      const d = last?.decision;
+      return {
+        now: iso(now),
+        dryRun: config.dryRun,
+        outlet: {
+          zone: zone ? { id: zone.id, name: zone.name } : null,
+          on: outletOn,
+          error: outletError,
+          lastChange,
+        },
+        decision:
+          last && d
+            ? {
+                at: iso(last.at),
+                assessment: d.assessment,
+                command: d.command,
+                gustMph: d.gustMph,
+                sustainedMph: d.sustainedMph,
+                gustOver: gustOver(d.gustMph, config.wind),
+                sustainedOver: sustainedOver(d.sustainedMph, config.wind),
+                reasons: d.reasons,
+                hold: d.hold ? { since: iso(d.hold.since) } : null,
+              }
+            : null,
+        thresholds: config.wind,
+        weather: {
+          source: snapshot?.source ?? null,
+          fetchedAt: snapshot ? iso(snapshot.fetchedAt) : null,
+          forecastIssuedAt: snapshot?.forecastIssuedAt ? iso(snapshot.forecastIssuedAt) : null,
+          lastAttemptAt: lastAttemptAt ? iso(lastAttemptAt) : null,
+          error: weatherError,
+          measured: snapshot?.measured
+            ? {
+                at: iso(snapshot.measured.at),
+                sustainedMph: snapshot.measured.sustainedMph,
+                gustMph: snapshot.measured.gustMph,
+              }
+            : null,
+          alerts:
+            snapshot?.alerts?.map((a) => ({
+              event: a.event,
+              onset: iso(a.onset),
+              ends: iso(a.ends),
+            })) ?? null,
+        },
+        forecast: forecast(now),
+        schedule: {
+          open: window.open,
+          opensAt: iso(window.opensAt),
+          closesAt: iso(window.closesAt),
+        },
+        log: [...log],
+      };
+    },
+  };
+}
