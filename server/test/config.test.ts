@@ -10,6 +10,7 @@ const REQUIRED = {
   NWS_OBSERVATION_STATION: 'KBDU',
   NWS_USER_AGENT: 'lutron-control (github.com/sameerparekh/lutron-control)',
   STATE_DIR: '/var/lib/lutron-control',
+  SERVER_ON_AT: 'none',
 };
 
 function problemsOf(env: Record<string, string | undefined>): string {
@@ -185,5 +186,34 @@ describe('state directory', () => {
     expect(loadConfig(REQUIRED).stateDir).toBe('/var/lib/lutron-control');
     const { STATE_DIR: _omit, ...without } = REQUIRED;
     expect(problemsOf(without)).toContain('STATE_DIR');
+  });
+});
+
+describe('SERVER_ON_AT', () => {
+  it('is required, so the morning turn-on is never silently missing', () => {
+    const { SERVER_ON_AT: _omit, ...without } = REQUIRED;
+    expect(problemsOf(without)).toContain('SERVER_ON_AT');
+  });
+
+  it('reads none, sunrise/sunset with a signed offset in minutes, or a local HH:MM', () => {
+    const on = (v: string) => loadConfig({ ...REQUIRED, SERVER_ON_AT: v }).serverOn;
+    expect(on('none').at).toBeNull();
+    expect(on('sunrise-60').at).toEqual({ kind: 'sunrise', offsetMinutes: -60 });
+    expect(on('sunset+30').at).toEqual({ kind: 'sunset', offsetMinutes: 30 });
+    expect(on('sunrise').at).toEqual({ kind: 'sunrise', offsetMinutes: 0 });
+    expect(on('06:30').at).toEqual({ kind: 'fixed', hour: 6, minute: 30 });
+  });
+
+  it('rejects anything else', () => {
+    for (const v of ['', 'dawn', 'sunrise-', '25:00', '6:3', 'sunrise-60m']) {
+      expect(problemsOf({ ...REQUIRED, SERVER_ON_AT: v })).toContain('SERVER_ON_AT');
+    }
+  });
+
+  it('acts on a missed turn-on for at most an hour by default', () => {
+    expect(loadConfig(REQUIRED).serverOn.graceMinutes).toBe(60);
+    expect(loadConfig({ ...REQUIRED, SERVER_ON_GRACE_MINUTES: '20' }).serverOn.graceMinutes).toBe(
+      20,
+    );
   });
 });

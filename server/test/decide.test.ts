@@ -14,6 +14,7 @@ const wind = loadConfig({
   NWS_OBSERVATION_STATION: 'KBDU',
   NWS_USER_AGENT: 'test',
   STATE_DIR: '/unused',
+  SERVER_ON_AT: 'none',
 }).wind;
 
 const NOW = new Date('2026-12-09T17:00:00Z');
@@ -56,6 +57,7 @@ function input(o: Partial<DecideInput> = {}): DecideInput {
     hold: null,
     windowOpen: true,
     windowOpenedAt: at(-600),
+    serverOn: { at: null, doneAt: null, graceMinutes: 60 },
     wind,
     ...o,
   };
@@ -278,5 +280,95 @@ describe('measuredFresh', () => {
     const c = { measuredMaxAgeMinutes: 90 };
     expect(measuredFresh(at(90), now, c)).toBe(true);
     expect(measuredFresh(at(90.4), now, c)).toBe(false);
+  });
+});
+
+describe("decide: the server's own turn-on (SERVER_ON_AT)", () => {
+  // The turn-on fired 5 minutes ago and opened the window; the outlet is off.
+  const FIRED = at(-5);
+  const due = (o: Partial<DecideInput> = {}) =>
+    input({
+      outletOn: false,
+      windowOpen: true,
+      windowOpenedAt: FIRED,
+      serverOn: { at: FIRED, doneAt: null, graceMinutes: 60 },
+      ...o,
+    });
+  const windy = snapshot({ gust: series(8, { 1: 25 }) });
+  const between = snapshot({ gust: series(17) });
+
+  it('turns the outlet on when calm, and records that it has', () => {
+    const d = decide(due());
+    expect(d.command).toBe('on');
+    expect(d.hold).toBeNull();
+    expect(d.serverOnDone).toEqual(FIRED);
+    expect(d.reasons.join(' ')).toMatch(/scheduled turn-on/);
+  });
+
+  it('turns it on between thresholds too: only wind over the shutoff thresholds stops it', () => {
+    const d = decide(due({ snapshot: between }));
+    expect(d.assessment).toBe('between');
+    expect(d.command).toBe('on');
+  });
+
+  it('skips it in wind, and holds so the outlet comes on once it is calm', () => {
+    const d = decide(due({ snapshot: windy }));
+    expect(d.command).toBeNull();
+    expect(d.hold).toEqual({ since: FIRED });
+    expect(d.serverOnDone).toEqual(FIRED);
+    expect(d.reasons.join(' ')).toMatch(/skipped.*wind/i);
+    // Later that morning, calm and past the minimum time off: the hold turns it on.
+    const later = decide(
+      input({
+        now: at(-5 + 61),
+        outletOn: false,
+        hold: d.hold,
+        windowOpenedAt: FIRED,
+        serverOn: { at: FIRED, doneAt: FIRED, graceMinutes: 60 },
+      }),
+    );
+    expect(later.command).toBe('on');
+  });
+
+  it('acts on each turn-on only once: an outlet someone turns off afterwards stays off', () => {
+    const d = decide(due({ serverOn: { at: FIRED, doneAt: FIRED, graceMinutes: 60 } }));
+    expect(d.command).toBeNull();
+    expect(d.serverOnDone).toEqual(FIRED);
+  });
+
+  it('marks it done without a command when the outlet is already on', () => {
+    const d = decide(due({ outletOn: true }));
+    expect(d.command).toBeNull();
+    expect(d.serverOnDone).toEqual(FIRED);
+  });
+
+  it('still turns the outlet off in wind when it is already on at the turn-on', () => {
+    const d = decide(due({ outletOn: true, snapshot: windy }));
+    expect(d.command).toBe('off');
+    expect(d.serverOnDone).toEqual(FIRED);
+  });
+
+  it('waits while the outlet state is unknown', () => {
+    const d = decide(due({ outletOn: null }));
+    expect(d.command).not.toBe('on');
+    expect(d.serverOnDone).toBeNull();
+  });
+
+  it('does not act on a turn-on it missed by more than the grace period (e.g. it was down)', () => {
+    const d = decide(due({ now: at(-5 + 61) }));
+    expect(d.command).toBeNull();
+    expect(d.hold).toBeNull();
+    expect(d.serverOnDone).toEqual(FIRED);
+    expect(d.reasons.join(' ')).toMatch(/missed/);
+  });
+
+  it('acts on a turn-on newer than the last one it handled', () => {
+    const d = decide(due({ serverOn: { at: FIRED, doneAt: at(-24 * 60), graceMinutes: 60 } }));
+    expect(d.command).toBe('on');
+  });
+
+  it('carries the last handled turn-on forward when none is due', () => {
+    const d = decide(input({ serverOn: { at: null, doneAt: at(-600), graceMinutes: 60 } }));
+    expect(d.serverOnDone).toEqual(at(-600));
   });
 });

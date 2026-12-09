@@ -16,6 +16,7 @@ import { createWeatherClient } from '../src/weather/client.js';
 import { createFileStateStore } from '../src/service/stateStore.js';
 import { makeTestCerts, type TestCerts } from './helpers/certs.js';
 import { FakeBridge } from './helpers/fakeBridge.js';
+import recordedEvents from './fixtures/lutron/schedule/timeclock_1_timeclockevent.json' with { type: 'json' };
 import { WeatherNetwork } from './helpers/weatherNetwork.js';
 
 // 2026-12-09T00:52Z is 17:52 in Boulder: inside the 06:12-22:00 schedule window, and the
@@ -46,6 +47,7 @@ function env(port: number, extra: Record<string, string> = {}) {
     NWS_USER_AGENT: 'lutron-control test',
     DRY_RUN: 'false',
     STATE_DIR: stateDir,
+    SERVER_ON_AT: 'none',
     ...extra,
   };
 }
@@ -485,6 +487,75 @@ describe('service loop', () => {
       error: null,
       fetchedAt: '2026-12-09T00:52:00.000Z',
     });
+  });
+});
+
+describe("service loop: the server's own turn-on (SERVER_ON_AT)", () => {
+  // The owner turned the bridge's morning program off: only "Inflaties Sleep" (22:00) is left.
+  // 18:00 MST is 01:00Z, eight minutes after the recorded weather.
+  const ON_AT = { SERVER_ON_AT: '18:00' };
+  const FIRES = '2026-12-09T01:00:00.000Z';
+  beforeEach(() => {
+    const [, sleep] = recordedEvents.Body.TimeclockEvents;
+    bridge.reads.set('/timeclock/1/timeclockevent', {
+      bodyType: 'MultipleTimeclockEventDefinition',
+      body: { TimeclockEvents: [sleep] },
+    });
+    bridge.levels.set(ZONE, 0);
+  });
+
+  it('turns the outlet on at its time when the wind allows, and says so', async () => {
+    const { app } = await start(ON_AT);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0); // 17:52: not yet
+    expect(controller.nextWake()?.toISOString()).toBe(FIRES);
+    clock.advanceMs(9 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(100);
+    const s = await status(app);
+    expect(s.schedule.serverOn).toMatchObject({ at: '18:00', lastDone: FIRES });
+    expect(s.log[0]).toMatchObject({ command: 'on', sent: true });
+  });
+
+  it('keeps it off in wind, then turns it on once calm for the minimum time', async () => {
+    await start(ON_AT);
+    net.windScale = 2;
+    clock.advanceMs(9 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    net.windScale = 0.5;
+    clock.advanceMs(30 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0); // calm, but only 39 of 60 minutes
+    clock.advanceMs(25 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(100);
+  });
+
+  it('does not turn it on again after a restart once someone has turned it off', async () => {
+    const first = await start(ON_AT);
+    clock.advanceMs(9 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(100);
+    bridge.setLevelExternally(ZONE, 0);
+    await expect.poll(() => controller.status().outlet.on).toBe(false);
+    closeOutlet();
+    await start(ON_AT, first.config.lutron.bridgePort);
+    clock.advanceMs(5 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    const saved = JSON.parse(readFileSync(join(stateDir, 'state.json'), 'utf8')) as {
+      serverOnDone: string | null;
+    };
+    expect(saved.serverOnDone).toBe(FIRES);
+  });
+
+  it('never fires with SERVER_ON_AT=none', async () => {
+    await start();
+    expect(controller.nextWake()).toBeNull();
+    clock.advanceMs(9 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
   });
 });
 

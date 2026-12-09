@@ -12,6 +12,7 @@ const config = loadConfig({
   NWS_OBSERVATION_STATION: 'KBDU',
   NWS_USER_AGENT: 'lutron-control test',
   STATE_DIR: '/unused',
+  SERVER_ON_AT: 'none',
 });
 
 describe('GET /api/health', () => {
