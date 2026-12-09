@@ -10,9 +10,13 @@ const SCHEDULE: ScheduleConfig = {
   longitude: -105.2705,
 };
 
-const TWO_MIN = 2 * 60_000;
+/**
+ * Published sunrise times for the same day differ by a couple of minutes (NOAA PSL lists 7:09 AM
+ * for Dec 9, https://sunrise-sunset.org/us/boulder-co lists 7:11:19 AM), so allow 5 minutes.
+ */
+const TOLERANCE = 5 * 60_000;
 const near = (actual: Date, expected: string) =>
-  expect(Math.abs(actual.getTime() - new Date(expected).getTime())).toBeLessThanOrEqual(TWO_MIN);
+  expect(Math.abs(actual.getTime() - new Date(expected).getTime())).toBeLessThanOrEqual(TOLERANCE);
 
 describe('scheduleWindow', () => {
   // NOAA PSL Boulder table (https://psl.noaa.gov/boulder/boulder.sunset.html):
@@ -29,8 +33,11 @@ describe('scheduleWindow', () => {
     expect(scheduleWindow(new Date('2026-12-10T04:59:00Z'), SCHEDULE).open).toBe(true);
   });
 
-  it('is closed from 22:00 local until the next opening', () => {
-    expect(scheduleWindow(new Date('2026-12-10T05:00:00Z'), SCHEDULE).open).toBe(false);
+  it('is closed from 22:00 local until the next opening, and reports that next opening', () => {
+    const after = scheduleWindow(new Date('2026-12-10T05:00:00Z'), SCHEDULE);
+    expect(after.open).toBe(false);
+    near(after.opensAt, '2026-12-10T13:10:00Z');
+    expect(after.closesAt).toEqual(new Date('2026-12-11T05:00:00Z'));
     // 23:30 MST Dec 9 belongs to Dec 9's local day; the next opening is Dec 10's.
     expect(scheduleWindow(new Date('2026-12-10T06:30:00Z'), SCHEDULE).open).toBe(false);
   });

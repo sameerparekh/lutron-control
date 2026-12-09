@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ScheduleConfig } from './rules/schedule.js';
 
 /** Sanity ceiling for any wind threshold; anything above is a typo, not a setting. */
 const MAX_MPH = 200;
@@ -67,10 +68,34 @@ const EnvSchema = z.object({
   WIND_MEASURED_MAX_AGE_MINUTES: minutes(90),
   /** A forecast issued longer ago than this counts as stale data, even if the fetch succeeded. */
   WEATHER_FORECAST_MAX_AGE_MINUTES: minutes(720),
+  /**
+   * The owner's Lutron app program, mirrored so the server never turns the outlet on outside it
+   * (docs/plan.md). Defaults are the program confirmed on 2026-12-09.
+   */
+  SCHEDULE_TIME_ZONE: z
+    .string()
+    .refine(validTimeZone, 'must be an IANA time zone like America/Denver')
+    .default('America/Denver'),
+  /** When the program turns the outlet on, in minutes relative to sunrise. */
+  SCHEDULE_ON_SUNRISE_OFFSET_MINUTES: z.coerce.number().int().min(-720).max(720).default(-60),
+  /** When the program turns the outlet off, local 24-hour time. */
+  SCHEDULE_OFF_LOCAL_TIME: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM, 24-hour')
+    .default('22:00'),
   HOST: z.string().min(1).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 });
+
+function validTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export interface WindConfig {
   offGustMph: number;
@@ -93,6 +118,7 @@ export interface Config {
   weatherRequestTimeoutMs: number;
   dryRun: boolean;
   wind: WindConfig;
+  schedule: ScheduleConfig;
   host: string;
   port: number;
   logLevel: z.infer<typeof EnvSchema>['LOG_LEVEL'];
@@ -164,6 +190,16 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       pollMinutes: e.WEATHER_POLL_MINUTES,
       measuredMaxAgeMinutes: e.WIND_MEASURED_MAX_AGE_MINUTES,
       forecastMaxAgeMinutes: e.WEATHER_FORECAST_MAX_AGE_MINUTES,
+    },
+    schedule: {
+      timeZone: e.SCHEDULE_TIME_ZONE,
+      onSunriseOffsetMinutes: e.SCHEDULE_ON_SUNRISE_OFFSET_MINUTES,
+      offLocalTime: {
+        hour: Number(e.SCHEDULE_OFF_LOCAL_TIME.slice(0, 2)),
+        minute: Number(e.SCHEDULE_OFF_LOCAL_TIME.slice(3)),
+      },
+      latitude: e.LATITUDE,
+      longitude: e.LONGITUDE,
     },
     host: e.HOST,
     port: e.PORT,
