@@ -81,7 +81,7 @@ describe('parseNwsObservation', () => {
     // nws-kbdu-latest.json: windSpeed 11.16 km/h, windGust null, at 2026-12-09T00:15Z
     expect(parseNwsObservation(fixture('nws-kbdu-latest.json'))).toEqual({
       at: new Date('2026-12-09T00:15:00Z'),
-      sustainedMph: expect.closeTo(6.934, 3),
+      sustainedMph: expect.closeTo(11.16 / 1.609344, 6),
       gustMph: null,
     });
   });

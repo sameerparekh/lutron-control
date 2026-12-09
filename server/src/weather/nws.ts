@@ -1,0 +1,107 @@
+import { z } from 'zod';
+import { toMph, type WindPeriod, type WindReading } from './units.js';
+
+const Series = z.object({
+  uom: z.string(),
+  values: z.array(z.object({ validTime: z.string(), value: z.number().nullable() })),
+});
+
+const Grid = z.object({
+  properties: z.object({ updateTime: z.string(), windSpeed: Series, windGust: Series }),
+});
+
+export interface NwsGrid {
+  updatedAt: Date;
+  sustained: WindPeriod[];
+  gust: WindPeriod[];
+}
+
+const DURATION = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$/;
+
+/** Parses NWS `validTime` ("2026-12-08T12:00:00+00:00/PT2H") into a start and end. */
+function parseValidTime(validTime: string): { start: Date; end: Date } {
+  const [startText, duration] = validTime.split('/');
+  const m = duration ? DURATION.exec(duration) : null;
+  const start = new Date(startText ?? '');
+  if (!m || Number.isNaN(start.getTime())) throw new Error(`bad NWS validTime "${validTime}"`);
+  const minutes = Number(m[1] ?? 0) * 1440 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
+  return { start, end: new Date(start.getTime() + minutes * 60_000) };
+}
+
+function periods(series: z.infer<typeof Series>): WindPeriod[] {
+  return series.values
+    .filter((v): v is { validTime: string; value: number } => v.value !== null)
+    .map((v) => ({ ...parseValidTime(v.validTime), mph: toMph(v.value, series.uom) }));
+}
+
+/** `forecastGridData` response → sustained and gust forecasts in mph. */
+export function parseNwsGrid(raw: unknown): NwsGrid {
+  const p = Grid.parse(raw).properties;
+  return {
+    updatedAt: new Date(p.updateTime),
+    sustained: periods(p.windSpeed),
+    gust: periods(p.windGust),
+  };
+}
+
+const Quantity = z.object({ unitCode: z.string(), value: z.number().nullable() });
+const Observation = z.object({
+  properties: z.object({ timestamp: z.string(), windSpeed: Quantity, windGust: Quantity }),
+});
+
+const mphOf = (q: z.infer<typeof Quantity>) =>
+  q.value === null ? null : toMph(q.value, q.unitCode);
+
+/** `stations/{id}/observations/latest` response → measured wind. */
+export function parseNwsObservation(raw: unknown): WindReading {
+  const p = Observation.parse(raw).properties;
+  return {
+    at: new Date(p.timestamp),
+    sustainedMph: mphOf(p.windSpeed),
+    gustMph: mphOf(p.windGust),
+  };
+}
+
+/** NWS event names that count as a wind alert. */
+export const WIND_ALERT_EVENTS = [
+  'Wind Advisory',
+  'High Wind Watch',
+  'High Wind Warning',
+  'Extreme Wind Warning',
+] as const;
+
+export interface WindAlert {
+  event: string;
+  onset: Date;
+  ends: Date;
+}
+
+const Alerts = z.object({
+  features: z.array(
+    z.object({
+      properties: z.object({
+        event: z.string(),
+        status: z.string(),
+        messageType: z.string(),
+        onset: z.string().nullable().optional(),
+        effective: z.string().nullable().optional(),
+        ends: z.string().nullable().optional(),
+        expires: z.string().nullable().optional(),
+      }),
+    }),
+  ),
+});
+
+/** `alerts/active` response → live wind alerts (not tests, not cancellations). */
+export function parseNwsAlerts(raw: unknown): WindAlert[] {
+  const wind = new Set<string>(WIND_ALERT_EVENTS);
+  return Alerts.parse(raw)
+    .features.map((f) => f.properties)
+    .filter((p) => wind.has(p.event) && p.status === 'Actual' && p.messageType !== 'Cancel')
+    .map((p) => {
+      const onset = p.onset ?? p.effective;
+      const ends = p.ends ?? p.expires;
+      if (!onset || !ends) throw new Error(`wind alert "${p.event}" has no time span`);
+      return { event: p.event, onset: new Date(onset), ends: new Date(ends) };
+    });
+}
