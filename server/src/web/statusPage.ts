@@ -92,7 +92,12 @@ function render(s) {
   $('meta').innerHTML =
     '<p>Lutron schedule window: ' + (s.schedule.open ? 'open, closes ' + time(s.schedule.closesAt) : 'closed, opens ' + time(s.schedule.opensAt)) + '</p>' +
     '<p>Weather: ' + esc(s.weather.source || 'none yet') + ', fetched ' + ago(s.weather.fetchedAt, s.now) + '; forecast issued ' + ago(s.weather.forecastIssuedAt, s.now) + '</p>' +
-    '<p>Measured at KBDU: ' + (m ? 'gust ' + mph(m.gustMph) + ', sustained ' + mph(m.sustainedMph) + ' mph, ' + ago(m.at, s.now) : 'unavailable') + '</p>';
+    '<p>Measured at the station: ' +
+    (m && m.sustainedMph !== null
+      ? 'sustained ' + mph(m.sustainedMph) + ' mph' + (m.gustMph === null ? ' (no gust reported)' : ', gust ' + mph(m.gustMph) + ' mph') + ', ' + ago(m.at, s.now)
+      : 'none') +
+    '</p>' +
+    (s.weather.measuredNote ? '<p class="muted">' + esc(s.weather.measuredNote) + '</p>' : '');
 
   $('log').innerHTML = s.log.length
     ? s.log.map((e) => '<tr><td>' + time(e.at) + '</td><td>' + esc(e.trigger) + '</td><td>' + esc(e.assessment) + ' (' + mph(e.gustMph) + '/' + mph(e.sustainedMph) + ')</td><td>' +

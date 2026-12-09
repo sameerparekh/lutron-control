@@ -65,6 +65,8 @@ export interface Status {
     lastAttemptAt: string | null;
     error: string | null;
     measured: { at: string; sustainedMph: number | null; gustMph: number | null } | null;
+    /** Why there is no measured wind to judge, if there isn't; null when there is. */
+    measuredNote: string | null;
     alerts: { event: string; onset: string; ends: string }[] | null;
   };
   /** Hourly maxima for the next FORECAST_HOURS hours, from the current hour. */
@@ -147,11 +149,25 @@ export function createController({
     outletOn = on;
   }
 
+  /** Why the station gives no measured wind right now, or null. Decisions then use the forecast. */
+  function measuredNote(s: WindSnapshot | null): string | null {
+    if (s === null) return null;
+    const station = config.observationStation;
+    if (s.measured === null) return `${station}: no report could be read; deciding on the forecast`;
+    if (s.measured.sustainedMph === null) {
+      return `${station}: no wind value in recent reports; deciding on the forecast`;
+    }
+    return null;
+  }
+
   async function refreshWeather() {
     lastAttemptAt = clock.now();
     try {
+      const previousNote = measuredNote(snapshot);
       snapshot = await weather.fetch();
       weatherError = null;
+      const note = measuredNote(snapshot);
+      if (note !== null && note !== previousNote) logger.warn({}, note);
     } catch (e) {
       weatherError = message(e);
       logger.warn({ err: e }, `weather fetch failed: ${weatherError}`);
@@ -310,6 +326,7 @@ export function createController({
                 gustMph: snapshot.measured.gustMph,
               }
             : null,
+          measuredNote: measuredNote(snapshot),
           alerts:
             snapshot?.alerts?.map((a) => ({
               event: a.event,

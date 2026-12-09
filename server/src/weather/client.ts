@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
-import { parseNwsAlerts, parseNwsGrid, parseNwsObservation, type WindAlert } from './nws.js';
+import {
+  parseNwsAlerts,
+  parseNwsGrid,
+  parseNwsObservation,
+  parseNwsRecentObservations,
+  type WindAlert,
+} from './nws.js';
 import { parseOpenMeteo } from './openMeteo.js';
 import type { WindPeriod, WindReading } from './units.js';
 
@@ -103,15 +109,27 @@ export function createWeatherClient({
 
   const orNull = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
 
+  /** Latest report; if its wind has not passed QC yet, the newest recent one that has a value. */
+  async function measuredWind(): Promise<WindReading> {
+    const latest = parseNwsObservation(
+      await getJson(`${NWS}/stations/${station}/observations/latest`, true),
+    );
+    if (latest.sustainedMph !== null) return latest;
+    const recent = await orNull(
+      getJson(`${NWS}/stations/${station}/observations?limit=12`, true).then(
+        parseNwsRecentObservations,
+      ),
+    );
+    return recent ?? latest;
+  }
+
   return {
     /** Fetches a fresh snapshot. Throws only when no forecast source answered. */
     async fetch(): Promise<WindSnapshot> {
       const fetchedAt = clock.now();
       const [forecast, measured, alerts] = await Promise.all([
         nwsForecast().catch((e: unknown) => ({ failed: e })),
-        orNull(
-          getJson(`${NWS}/stations/${station}/observations/latest`, true).then(parseNwsObservation),
-        ),
+        orNull(measuredWind()),
         orNull(getJson(`${NWS}/alerts/active?point=${point}`, true).then(parseNwsAlerts)),
       ]);
       if (!('failed' in forecast)) {

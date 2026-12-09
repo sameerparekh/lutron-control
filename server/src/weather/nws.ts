@@ -56,6 +56,20 @@ const Observation = z.object({
 const mphOf = (q: z.infer<typeof Quantity>) =>
   q.value === null ? null : toMph(q.value, q.unitCode);
 
+const Observations = z.object({ features: z.array(z.unknown()) });
+
+/**
+ * `stations/{id}/observations?limit=N` response → the newest report that has a wind value, or
+ * null. NWS publishes a report before its wind passes QC, so the newest can have windSpeed null
+ * (KBDU at 2026-12-09T02:08Z; recorded list in fixtures/weather/20261209T0214Z).
+ */
+export function parseNwsRecentObservations(raw: unknown): WindReading | null {
+  const readings = Observations.parse(raw).features.map(parseNwsObservation);
+  const withWind = readings.filter((r) => r.sustainedMph !== null);
+  withWind.sort((a, b) => b.at.getTime() - a.at.getTime());
+  return withWind[0] ?? null;
+}
+
 /** `stations/{id}/observations/latest` response → measured wind. */
 export function parseNwsObservation(raw: unknown): WindReading {
   const p = Observation.parse(raw).properties;
