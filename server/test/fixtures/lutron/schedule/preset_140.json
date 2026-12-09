@@ -1,0 +1,26 @@
+{
+  "Header": {
+    "StatusCode": "200 OK",
+    "Url": "/preset/140",
+    "MessageBodyType": "OnePresetDefinition"
+  },
+  "CommuniqueType": "ReadResponse",
+  "Body": {
+    "Preset": {
+      "href": "/preset/140",
+      "Parent": {
+        "href": "/programmingmodel/136"
+      },
+      "PresetAssignments": [
+        {
+          "href": "/presetassignment/101"
+        }
+      ],
+      "SwitchedLevelAssignments": [
+        {
+          "href": "/switchedlevelassignment/101"
+        }
+      ]
+    }
+  }
+}

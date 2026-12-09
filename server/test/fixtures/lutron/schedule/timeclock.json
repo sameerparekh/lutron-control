@@ -1,0 +1,26 @@
+{
+  "Header": {
+    "StatusCode": "200 OK",
+    "Url": "/timeclock",
+    "MessageBodyType": "MultipleTimeclockDefinition"
+  },
+  "CommuniqueType": "ReadResponse",
+  "Body": {
+    "Timeclocks": [
+      {
+        "href": "/timeclock/1",
+        "Parent": {
+          "href": "/project"
+        },
+        "TimeclockEvents": [
+          {
+            "href": "/timeclockevent/16"
+          },
+          {
+            "href": "/timeclockevent/17"
+          }
+        ]
+      }
+    ]
+  }
+}

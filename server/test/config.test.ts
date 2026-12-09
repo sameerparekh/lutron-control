@@ -61,24 +61,23 @@ describe('loadConfig', () => {
     expect(problems).toContain('WEATHER_REQUEST_TIMEOUT_SECONDS');
   });
 
-  it("mirrors the owner's Lutron schedule by default: on 1 h before sunrise, off 22:00 Denver", () => {
+  it('reads the schedule from the bridge; config only says where and how often', () => {
     expect(loadConfig(REQUIRED).schedule).toEqual({
       timeZone: 'America/Denver',
-      onSunriseOffsetMinutes: -60,
-      offLocalTime: { hour: 22, minute: 0 },
       latitude: 40.015,
       longitude: -105.2705,
+      refreshMinutes: 60,
     });
   });
 
-  it('rejects an unknown time zone and a malformed off time', () => {
+  it('rejects an unknown time zone and a bad refresh interval', () => {
     const problems = problemsOf({
       ...REQUIRED,
       SCHEDULE_TIME_ZONE: 'Mars/Olympus',
-      SCHEDULE_OFF_LOCAL_TIME: '25:00',
+      SCHEDULE_REFRESH_MINUTES: '0',
     });
     expect(problems).toContain('SCHEDULE_TIME_ZONE');
-    expect(problems).toContain('SCHEDULE_OFF_LOCAL_TIME');
+    expect(problems).toContain('SCHEDULE_REFRESH_MINUTES');
   });
 
   it('rejects a station id that is not an ICAO-style 4-character id', () => {

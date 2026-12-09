@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer, type Server, type TLSSocket } from 'node:tls';
 import type { AddressInfo } from 'node:net';
@@ -11,11 +11,14 @@ interface Message {
 }
 
 const DEVICES = readFileSync(join(import.meta.dirname, '../fixtures/lutron/devices.json'), 'utf8');
+const SCHEDULE_DIR = join(import.meta.dirname, '../fixtures/lutron/schedule');
+/** The zone the recorded schedule switches (fixtures/lutron/schedule/README.md). */
+const RECORDED_SCHEDULE_ZONE = '"/zone/8"';
 
 /**
  * A fake Caséta bridge speaking LEAP over mutually-authenticated TLS, CRLF-delimited JSON, the
  * way pylutron-caseta's leap.py frames it. Zone status changes are pushed unsolicited, as Caséta
- * does. Serves the recorded /device response.
+ * does. Serves the recorded /device response and the recorded timeclock schedule.
  */
 export class FakeBridge {
   readonly requests: Message[] = [];
@@ -25,6 +28,10 @@ export class FakeBridge {
   ]);
   /** When true, zone commands are refused, as a bridge in trouble might. */
   rejectCommands = false;
+  /** The zone the recorded schedule (on 1 h before sunrise, off 22:00) switches. */
+  scheduleZone = '1';
+  /** Read responses that replace or add to the recorded ones, by URL; null answers 404. */
+  readonly reads = new Map<string, { bodyType: string; body: object } | null>();
   /** URLs the bridge reads but never answers, to exercise timeouts. */
   readonly silent = new Set<string>();
   private readonly sockets = new Set<TLSSocket>();
@@ -129,6 +136,25 @@ export class FakeBridge {
 
     if (msg.CommuniqueType === 'ReadRequest' && url === '/device') {
       const recorded = JSON.parse(DEVICES) as { Header: object; Body: object };
+      return this.send(socket, { ...recorded, Header: { ...recorded.Header, ClientTag: tag } });
+    }
+    if (msg.CommuniqueType === 'ReadRequest' && this.reads.has(url)) {
+      const r = this.reads.get(url);
+      return r
+        ? reply('ReadResponse', '200 OK', r.bodyType, r.body)
+        : reply('ExceptionResponse', '404 NotFound');
+    }
+    const recordedFile = join(SCHEDULE_DIR, `${url.slice(1).replaceAll('/', '_')}.json`);
+    if (
+      msg.CommuniqueType === 'ReadRequest' &&
+      /^\/[a-z0-9/]+$/.test(url) &&
+      existsSync(recordedFile)
+    ) {
+      const text = readFileSync(recordedFile, 'utf8').replaceAll(
+        RECORDED_SCHEDULE_ZONE,
+        `"/zone/${this.scheduleZone}"`,
+      );
+      const recorded = JSON.parse(text) as { Header: object; Body: object };
       return this.send(socket, { ...recorded, Header: { ...recorded.Header, ClientTag: tag } });
     }
     const status = /^\/zone\/(\d+)\/status$/.exec(url);

@@ -1,0 +1,20 @@
+{
+  "Header": {
+    "StatusCode": "200 OK",
+    "Url": "/programmingmodel/136",
+    "MessageBodyType": "OneProgrammingModelDefinition"
+  },
+  "CommuniqueType": "ReadResponse",
+  "Body": {
+    "ProgrammingModel": {
+      "href": "/programmingmodel/136",
+      "Parent": {
+        "href": "/timeclockevent/16"
+      },
+      "ProgrammingModelType": "SingleActionProgrammingModel",
+      "Preset": {
+        "href": "/preset/140"
+      }
+    }
+  }
+}

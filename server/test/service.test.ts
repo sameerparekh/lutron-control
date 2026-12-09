@@ -161,6 +161,37 @@ describe('service loop', () => {
     expect(s.log.map((e) => e.command)).toEqual(['on', null, 'off']);
   });
 
+  it('never turns back on while the schedule cannot be read from the bridge', async () => {
+    bridge.reads.set('/timeclock', null);
+    const { app } = await start();
+    net.windScale = 2;
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    net.windScale = 0.5;
+    clock.advanceMs(90 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    const s = await status(app);
+    expect(s.schedule.open).toBe(false);
+    expect(s.schedule.error).toMatch(/404/);
+    expect(logs.some((l) => l.level === 'warn' && /schedule/.test(l.msg))).toBe(true);
+  });
+
+  it('keeps the last schedule it read when a later read fails, and re-reads it hourly', async () => {
+    const { app } = await start();
+    await controller.tick();
+    const reads = () => bridge.requests.filter((r) => r.Header.Url === '/timeclock').length;
+    expect(reads()).toBe(1);
+    bridge.reads.set('/timeclock', null);
+    clock.advanceMs(61 * MINUTE);
+    await controller.tick();
+    expect(reads()).toBe(2);
+    const s = await status(app);
+    expect(s.schedule).toMatchObject({ open: true });
+    expect(s.schedule.error).toMatch(/404/);
+    expect(s.schedule.events).toHaveLength(2);
+  });
+
   it('turns the outlet straight back off when the schedule turns it on in wind', async () => {
     const { app } = await start();
     net.windScale = 2;
@@ -404,8 +435,10 @@ describe('service loop', () => {
     const { app } = await start();
     await controller.tick();
     const s = await status(app);
-    expect(s.schedule.open).toBe(true);
+    // Read from the (fake) bridge's recorded program: on 1 h before sunrise, off 22:00.
+    expect(s.schedule).toMatchObject({ open: true, error: null });
     expect(s.schedule.closesAt).toBe('2026-12-09T05:00:00.000Z'); // 22:00 MST
+    expect(s.schedule.events.map((e) => e.name)).toEqual(['Inflaties Wake Up', 'Inflaties Sleep']);
     expect(s.thresholds).toMatchObject({ offGustMph: 20, onGustMph: 15 });
     expect(s.forecast.length).toBe(12);
     expect(s.forecast[0]).toMatchObject({ start: '2026-12-09T00:00:00.000Z' });

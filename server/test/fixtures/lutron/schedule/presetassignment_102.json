@@ -1,0 +1,22 @@
+{
+  "Header": {
+    "StatusCode": "200 OK",
+    "Url": "/presetassignment/102",
+    "MessageBodyType": "OnePresetAssignmentDefinition"
+  },
+  "CommuniqueType": "ReadResponse",
+  "Body": {
+    "PresetAssignment": {
+      "href": "/presetassignment/102",
+      "Parent": {
+        "href": "/preset/141"
+      },
+      "AffectedZone": {
+        "href": "/zone/8"
+      },
+      "Fade": 0,
+      "Delay": 0,
+      "Level": 0
+    }
+  }
+}
