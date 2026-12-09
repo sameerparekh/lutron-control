@@ -1,0 +1,34 @@
+{
+  "features": [
+    {
+      "properties": {
+        "stationIdentifier": "KBDU",
+        "name": "Boulder Municipal Airport"
+      }
+    },
+    {
+      "properties": {
+        "stationIdentifier": "KLMO",
+        "name": "Vance Brand Airport"
+      }
+    },
+    {
+      "properties": {
+        "stationIdentifier": "KEIK",
+        "name": "Erie Municipal Airport"
+      }
+    },
+    {
+      "properties": {
+        "stationIdentifier": "KBJC",
+        "name": "Broomfield / Jeffco"
+      }
+    },
+    {
+      "properties": {
+        "stationIdentifier": "KFNL",
+        "name": "Fort Collins/Loveland - Northern Colorado Regional Airport"
+      }
+    }
+  ]
+}
