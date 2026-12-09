@@ -117,7 +117,8 @@ describe('decide: turning off', () => {
 
   it('ignores an alert that has ended or starts after the look-ahead', () => {
     expect(decide(input({ snapshot: snapshot({ alerts: [alert(-300, -1)] }) })).command).toBeNull();
-    expect(decide(input({ snapshot: snapshot({ alerts: [alert(181, 600)] }) })).command).toBeNull();
+    // The window is [now, now + look-ahead), the same half-open window as the forecast.
+    expect(decide(input({ snapshot: snapshot({ alerts: [alert(180, 600)] }) })).command).toBeNull();
   });
 
   it('fails safe with no weather data at all', () => {
@@ -156,6 +157,13 @@ describe('decide: turning off', () => {
     const d = decide(input({ outletOn: false, snapshot: snapshot({ gust: series(25) }) }));
     expect(d.command).toBeNull();
     expect(d.hold).toBeNull();
+  });
+
+  it('keeps its hold while the outlet stays off in wind, so it can restore later', () => {
+    const hold = { since: at(-120) };
+    const d = decide(input({ outletOn: false, hold, snapshot: snapshot({ gust: series(25) }) }));
+    expect(d.command).toBeNull();
+    expect(d.hold).toEqual(hold);
   });
 
   it('turns it off again, keeping the original hold, when something turns it on in wind', () => {

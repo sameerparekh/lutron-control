@@ -51,11 +51,11 @@ describe('loadConfig', () => {
     expect(loadConfig(REQUIRED).observationStation).toBe('KBDU');
   });
 
-  it('requires two request timeouts (NWS, then the fallback) to fit in one poll interval', () => {
+  it('requires three request timeouts (points, grid, then the fallback) to fit in one poll', () => {
     const problems = problemsOf({
       ...REQUIRED,
       WEATHER_POLL_MINUTES: '1',
-      WEATHER_REQUEST_TIMEOUT_SECONDS: '30',
+      WEATHER_REQUEST_TIMEOUT_SECONDS: '20',
     });
     expect(problems).toContain('WEATHER_REQUEST_TIMEOUT_SECONDS');
   });
