@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TestClock } from '../src/clock.js';
 import { loadConfig, type Config } from '../src/config.js';
-import { createLeapOutlet, UnknownZoneError } from '../src/lutron/outlet.js';
+import { createLeapOutlet, UnknownZoneError, type Outlet } from '../src/lutron/outlet.js';
 import {
   createController,
   type Controller,
@@ -27,6 +27,7 @@ let clock: TestClock;
 let logs: { level: string; msg: string }[];
 let controller: Controller;
 let closeOutlet: () => void;
+let lastOutlet: Outlet;
 
 function env(port: number, extra: Record<string, string> = {}) {
   return {
@@ -56,8 +57,10 @@ async function start(extra: Record<string, string> = {}, port?: number) {
     tls: { ca: certs.ca, cert: certs.clientCert, key: certs.clientKey },
     logger,
     onChange: (on) => controller.outletChanged(on),
+    onConnect: () => controller.outletReconnected(),
   });
   closeOutlet = () => outlet.close();
+  lastOutlet = outlet;
   const weather = createWeatherClient({
     fetch: net.fetch,
     clock,
@@ -69,6 +72,12 @@ async function start(extra: Record<string, string> = {}, port?: number) {
   controller = createController({ config, clock, weather, outlet, logger });
   const app = buildApp({ config, clock, status: () => controller.status() });
   return { app, config };
+}
+
+/** Like start(), but also hands back the outlet, for tests that drive reconnection directly. */
+async function startWithOutlet(extra: Record<string, string> = {}) {
+  const started = await start(extra);
+  return { ...started, outlet: lastOutlet };
 }
 
 async function status(app: Awaited<ReturnType<typeof start>>['app']): Promise<Status> {
@@ -200,6 +209,81 @@ describe('service loop', () => {
     await controller.tick();
     s = await status(app);
     expect(s.outlet).toMatchObject({ on: true, error: null });
+  });
+
+  it('reconnects after the bridge drops a live connection, and hears pushes again', async () => {
+    const { app } = await start();
+    await controller.tick();
+    const port = await bridge.port();
+    await bridge.stop();
+    await expect.poll(() => logs.some((l) => /connection closed/.test(l.msg))).toBe(true);
+    bridge = new FakeBridge(certs);
+    bridge.levels.set(ZONE, 100);
+    await bridge.startOn(port);
+    net.windScale = 2;
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    // The new connection carries pushes: the schedule turning it on is answered again.
+    bridge.setLevelExternally(ZONE, 100);
+    await expect.poll(() => bridge.levels.get(ZONE)).toBe(0);
+    expect((await status(app)).outlet.error).toBeNull();
+  });
+
+  it('re-reads and re-decides as soon as it reconnects, without waiting for the next poll', async () => {
+    const { app, outlet } = await startWithOutlet();
+    net.windScale = 2;
+    await controller.tick();
+    const port = await bridge.port();
+    await bridge.stop();
+    await expect.poll(() => logs.some((l) => /connection closed/.test(l.msg))).toBe(true);
+    // While we were disconnected, the schedule turned the outlet on.
+    bridge = new FakeBridge(certs);
+    bridge.levels.set(ZONE, 100);
+    await bridge.startOn(port);
+    await outlet.connect(); // what main's reconnect check does
+    await expect.poll(() => bridge.levels.get(ZONE)).toBe(0);
+    expect((await status(app)).log[0]).toMatchObject({ trigger: 'reconnect', command: 'off' });
+  });
+
+  it('reports a command the bridge refuses, and tries again on the next poll', async () => {
+    const { app } = await start();
+    net.windScale = 2;
+    bridge.rejectCommands = true;
+    await controller.tick();
+    let s = await status(app);
+    expect(s.outlet.error).toMatch(/500/);
+    expect(s.log[0]).toMatchObject({
+      command: 'off',
+      sent: false,
+      error: expect.stringMatching(/500/),
+    });
+    expect(
+      logs.some((l) => l.level === 'error' && /failed to turn the outlet off/.test(l.msg)),
+    ).toBe(true);
+    bridge.rejectCommands = false;
+    clock.advanceMs(15 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    s = await status(app);
+    expect(s.outlet.error).toBeNull();
+  });
+
+  it('does not credit the first reading after boot to anyone', async () => {
+    const { app } = await start();
+    await controller.tick();
+    expect((await status(app)).outlet.lastChange).toBeNull();
+  });
+
+  it('flags forecast hours and the current wind that reach the shutoff thresholds', async () => {
+    const { app } = await start();
+    net.windScale = 2;
+    await controller.tick();
+    const s = await status(app);
+    expect(s.decision).toMatchObject({ gustOver: true, sustainedOver: true });
+    expect(s.forecast.some((f) => f.gustOver)).toBe(true);
+    for (const f of s.forecast) {
+      if (f.gustMph !== null) expect(f.gustOver).toBe(f.gustMph >= s.thresholds.offGustMph);
+    }
   });
 
   it('serves the status page with the dry-run banner', async () => {
