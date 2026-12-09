@@ -40,9 +40,9 @@ One pure function: `decide(inputs, state, now) → action`.
 | On: only if the server turned it off, and inside the schedule window | — | never fight the Lutron schedule (confirmed by the owner 2026-12-09: on 1 hour before **sunrise**, off at 22:00 Mountain time) |
 | Schedule turns it on during a wind hold | turn it off again | |
 | Weather stale for | 180 min → off | fail safe; must not exceed the look-ahead, and polling must be faster (enforced in `server/src/config.ts`) |
-| Measured reading older than | 90 min → ignored | KBDU reports about hourly |
+| Measured reading older than | 90 min → ignored | an old calm reading must not mask wind |
 | Forecast issued longer ago than | 720 min → off | fail safe if NWS answers with an old forecast |
-| Forecast doesn't cover the whole look-ahead | off | a gap never reads as calm |
+| Forecast doesn't cover the whole look-ahead | off | a gap never reads as calm; the window is [now, now + look-ahead) for forecasts and alerts alike |
 | Wind alerts unknown (alerts call failed) | don't restore | doesn't force off on its own |
 | `DRY_RUN` | true until go-live | logged, shown on the status page |
 

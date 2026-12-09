@@ -97,7 +97,7 @@ function assess(snapshot: WindSnapshot | null, now: Date, c: WindConfig): Wind {
     unsafe = true;
     reasons.push(`sustained ${sustainedMph.toFixed(0)} mph ≥ ${c.offSustainedMph}`);
   }
-  const active = (snapshot.alerts ?? []).filter((a) => a.ends > now && a.onset <= end);
+  const active = (snapshot.alerts ?? []).filter((a) => a.ends > now && a.onset < end);
   if (active.length > 0) {
     unsafe = true;
     reasons.push(`NWS ${active.map((a) => a.event).join(', ')}`);

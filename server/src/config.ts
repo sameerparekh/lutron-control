@@ -36,7 +36,8 @@ const EnvSchema = z.object({
     .regex(/^[A-Z0-9]{4}$/, 'must be a 4-character station id like KBDU'),
   /**
    * Per-request timeout for weather calls, so a hung call falls back instead of holding up the
-   * poll. Two of them (NWS, then the fallback) must fit in one poll interval; checked below.
+   * poll. Three in a row (points lookup, grid, then the fallback) must fit in one poll
+   * interval; checked below. The 120 s cap is a sanity ceiling: no weather API needs longer.
    */
   WEATHER_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().positive().max(120).default(15),
   /** api.weather.gov rejects requests without an identifying User-Agent. */
@@ -62,7 +63,7 @@ const EnvSchema = z.object({
   WEATHER_STALE_FAILSAFE_MINUTES: minutes(180),
   /** How often weather is fetched and the rule evaluated. Must be shorter than the failsafe. */
   WEATHER_POLL_MINUTES: minutes(15),
-  /** A measured reading older than this is ignored (KBDU reports about hourly). */
+  /** A measured reading older than this is ignored, so an old calm reading never masks wind. */
   WIND_MEASURED_MAX_AGE_MINUTES: minutes(90),
   /** A forecast issued longer ago than this counts as stale data, even if the fetch succeeded. */
   WEATHER_FORECAST_MAX_AGE_MINUTES: minutes(720),
@@ -133,9 +134,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
   const timeout = field('WEATHER_REQUEST_TIMEOUT_SECONDS');
   const poll = field('WEATHER_POLL_MINUTES');
-  if (timeout !== undefined && poll !== undefined && 2 * timeout >= poll * 60) {
+  if (timeout !== undefined && poll !== undefined && 3 * timeout >= poll * 60) {
     problems.push(
-      'WEATHER_REQUEST_TIMEOUT_SECONDS: two timeouts (NWS, then the fallback) must fit in WEATHER_POLL_MINUTES',
+      'WEATHER_REQUEST_TIMEOUT_SECONDS: three timeouts (points, grid, fallback) must fit in WEATHER_POLL_MINUTES',
     );
   }
   if (!parsed.success || problems.length > 0) throw new ConfigError(problems);
