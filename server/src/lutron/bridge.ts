@@ -82,7 +82,7 @@ export function onZoneStatus(
   cb: (zoneId: string, on: boolean) => void,
 ): () => void {
   const listener = (msg: LeapMessage) => {
-    if (msg.Header.MessageBodyType !== 'OneZoneStatus') return;
+    if (msg.Header?.MessageBodyType !== 'OneZoneStatus') return;
     const parsed = zoneStatusBody.safeParse(msg.Body);
     if (!parsed.success) return;
     const id = zoneId(parsed.data.ZoneStatus.Zone.href);

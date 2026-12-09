@@ -29,13 +29,15 @@ for f in bridge-ca.crt client.crt client.key; do
   fi
 done
 
-# --network host: the bridge is on the LAN, and LAP needs to reach it directly.
-docker run --rm -it --network host \
+# Docker's default bridge network reaches the LAN through NAT, which is all LAP needs.
+# The bridge address goes in as a positional argument ($1), never spliced into the script.
+docker run --rm -it \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$(cd "$cert_dir" && pwd)":/out \
   python:3.12-slim \
-  sh -c "pip install --quiet --user --disable-pip-version-check --no-warn-script-location 'pylutron-caseta[cli]==$version' \
-    && /tmp/.local/bin/lap-pair --cacert /out/bridge-ca.crt --cert /out/client.crt --key /out/client.key '$bridge'"
+  sh -c 'pip install --quiet --user --disable-pip-version-check --no-warn-script-location "pylutron-caseta[cli]==$2" \
+    && /tmp/.local/bin/lap-pair --cacert /out/bridge-ca.crt --cert /out/client.crt --key /out/client.key "$1"' \
+  pair "$bridge" "$version"
 
 chmod 600 "$cert_dir"/client.key
 echo "Paired. Now list the zones: LUTRON_CERT_DIR=$cert_dir LUTRON_BRIDGE_HOST=$bridge npm run zones"

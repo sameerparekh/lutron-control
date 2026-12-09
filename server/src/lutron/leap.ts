@@ -16,7 +16,7 @@ export interface LeapTls {
 }
 
 export interface LeapOptions {
-  /** Per-request timeout (config: LUTRON_REQUEST_TIMEOUT_SECONDS). */
+  /** Timeout for the TLS connect and for each request (config: LUTRON_REQUEST_TIMEOUT_SECONDS). */
   requestTimeoutMs: number;
   /** Injected so tests fire timeouts by hand; defaults to AbortSignal.timeout. */
   timeoutSignal?: (ms: number) => AbortSignal;
@@ -44,8 +44,19 @@ interface Pending {
 export interface LeapConnectionEvents {
   /** A message the bridge sent on its own, such as a zone status change. */
   unsolicited: [LeapMessage];
+  /** A listener threw; caught so one bad listener can't take the connection or process down. */
+  listenerError: [Error];
   close: [];
 }
+
+const defaultTimeoutSignal = (ms: number) => AbortSignal.timeout(ms);
+
+const isMessage = (v: unknown): v is LeapMessage =>
+  typeof v === 'object' &&
+  v !== null &&
+  !Array.isArray(v) &&
+  typeof (v as { Header?: unknown }).Header === 'object' &&
+  (v as { Header?: unknown }).Header !== null;
 
 export class LeapConnection extends EventEmitter<LeapConnectionEvents> {
   private readonly pending = new Map<string, Pending>();
@@ -59,7 +70,7 @@ export class LeapConnection extends EventEmitter<LeapConnectionEvents> {
     private readonly options: LeapOptions,
   ) {
     super();
-    this.timeoutSignal = options.timeoutSignal ?? ((ms) => AbortSignal.timeout(ms));
+    this.timeoutSignal = options.timeoutSignal ?? defaultTimeoutSignal;
     socket.setEncoding('utf8');
     socket.on('data', (chunk: string) => this.receive(chunk));
     socket.on('error', (err) => this.shutdown(err));
@@ -79,14 +90,12 @@ export class LeapConnection extends EventEmitter<LeapConnectionEvents> {
         ca: tls.ca,
         cert: tls.cert,
         key: tls.key,
-        // The bridge's certificate names neither its IP nor its hostname, so, like
-        // pylutron-caseta, verify only that it chains to the CA saved at pairing.
+        // Verify only that the bridge's certificate chains to the CA saved at pairing, not its
+        // name, as pylutron-caseta does (utils.py:18 at 1c25f55 sets check_hostname = False).
         checkServerIdentity: () => undefined,
         rejectUnauthorized: true,
       });
-      const signal = (options.timeoutSignal ?? ((ms) => AbortSignal.timeout(ms)))(
-        options.requestTimeoutMs,
-      );
+      const signal = (options.timeoutSignal ?? defaultTimeoutSignal)(options.requestTimeoutMs);
       const onAbort = () => {
         socket.destroy();
         reject(new Error(`LEAP connect to ${host}:${port} timed out`));
@@ -147,20 +156,34 @@ export class LeapConnection extends EventEmitter<LeapConnectionEvents> {
       const line = this.buffer.slice(0, i);
       this.buffer = this.buffer.slice(i + 2);
       if (!line.trim()) continue;
-      let msg: LeapMessage;
+      let parsed: unknown;
       try {
-        msg = JSON.parse(line) as LeapMessage;
+        parsed = JSON.parse(line);
       } catch {
         continue; // a garbled line can't be routed; the request it answered will time out
       }
-      const tag = msg.Header?.ClientTag;
+      if (!isMessage(parsed)) continue; // no Header: nothing to route it by
+      const msg = parsed;
+      const tag = msg.Header.ClientTag;
       const waiting = tag === undefined ? undefined : this.pending.get(tag);
       if (waiting && tag !== undefined) {
         this.pending.delete(tag);
         waiting.cleanup();
         waiting.resolve(msg);
       } else {
-        this.emit('unsolicited', msg);
+        this.emitSafely(msg);
+      }
+    }
+  }
+
+  /** Runs every 'unsolicited' listener, each isolated, so a throw never escapes the data handler. */
+  private emitSafely(msg: LeapMessage) {
+    for (const listener of this.listeners('unsolicited')) {
+      try {
+        listener(msg);
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        if (this.listenerCount('listenerError') > 0) this.emit('listenerError', error);
       }
     }
   }
