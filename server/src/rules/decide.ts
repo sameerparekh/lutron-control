@@ -1,0 +1,159 @@
+import type { WindConfig } from '../config.js';
+import type { WindSnapshot } from '../weather/client.js';
+import { maxInWindow, type WindReading } from '../weather/units.js';
+
+/** The server turned the outlet off at `since`, and may turn it back on. */
+export interface Hold {
+  since: Date;
+}
+
+export interface DecideInput {
+  now: Date;
+  /** The latest successful weather fetch, or null if there has never been one. */
+  snapshot: WindSnapshot | null;
+  /** The outlet's state as the bridge last reported it; null if unknown. */
+  outletOn: boolean | null;
+  hold: Hold | null;
+  /** Whether now is inside the Lutron schedule's on-window. */
+  windowOpen: boolean;
+  wind: WindConfig;
+}
+
+/**
+ * windy: at or above a shutoff threshold, an alert, or not enough data to know (fail safe).
+ * calm: below every restore threshold, with alerts known to be clear.
+ * between: neither; nothing changes (hysteresis).
+ */
+export type Assessment = 'windy' | 'calm' | 'between';
+
+export interface Decision {
+  command: 'off' | 'on' | null;
+  hold: Hold | null;
+  assessment: Assessment;
+  /** Highest gust and sustained wind considered, in mph; null if unknown. */
+  gustMph: number | null;
+  sustainedMph: number | null;
+  /** Human-readable reasons, shown on the status page and logged. */
+  reasons: string[];
+}
+
+const MINUTE = 60_000;
+
+interface Wind {
+  assessment: Assessment;
+  gustMph: number | null;
+  sustainedMph: number | null;
+  reasons: string[];
+}
+
+/** The one place wind is judged against the thresholds (docs/process/single-source-of-truth.md). */
+function assess(snapshot: WindSnapshot | null, now: Date, c: WindConfig): Wind {
+  if (snapshot === null) {
+    return {
+      assessment: 'windy',
+      gustMph: null,
+      sustainedMph: null,
+      reasons: ['no weather data yet (fail safe)'],
+    };
+  }
+  const reasons: string[] = [];
+  let unsafe = false;
+  const ageMin = (d: Date) => (now.getTime() - d.getTime()) / MINUTE;
+
+  if (ageMin(snapshot.fetchedAt) > c.staleFailsafeMinutes) {
+    unsafe = true;
+    reasons.push(
+      `weather data stale: last fetched ${Math.round(ageMin(snapshot.fetchedAt))} min ago (fail safe)`,
+    );
+  }
+  if (snapshot.forecastIssuedAt && ageMin(snapshot.forecastIssuedAt) > c.forecastMaxAgeMinutes) {
+    unsafe = true;
+    reasons.push(
+      `forecast stale: issued ${Math.round(ageMin(snapshot.forecastIssuedAt))} min ago (fail safe)`,
+    );
+  }
+
+  const end = new Date(now.getTime() + c.lookaheadMinutes * MINUTE);
+  const forecastGust = maxInWindow(snapshot.gust, now, end);
+  const forecastSustained = maxInWindow(snapshot.sustained, now, end);
+  if (forecastGust === null || forecastSustained === null) {
+    unsafe = true;
+    reasons.push(`forecast has a gap in the next ${c.lookaheadMinutes} min (fail safe)`);
+  }
+
+  const readings = [snapshot.measured, snapshot.modelledCurrent].filter(
+    (r): r is WindReading => r !== null && ageMin(r.at) <= c.measuredMaxAgeMinutes,
+  );
+  const max = (xs: (number | null)[]) =>
+    xs.reduce<number | null>((m, x) => (x === null ? m : m === null ? x : Math.max(m, x)), null);
+  const gustMph = max([forecastGust, ...readings.map((r) => r.gustMph)]);
+  const sustainedMph = max([forecastSustained, ...readings.map((r) => r.sustainedMph)]);
+
+  if (gustMph !== null && gustMph >= c.offGustMph) {
+    unsafe = true;
+    reasons.push(`gusts ${gustMph.toFixed(0)} mph ≥ ${c.offGustMph}`);
+  }
+  if (sustainedMph !== null && sustainedMph >= c.offSustainedMph) {
+    unsafe = true;
+    reasons.push(`sustained ${sustainedMph.toFixed(0)} mph ≥ ${c.offSustainedMph}`);
+  }
+  const active = (snapshot.alerts ?? []).filter((a) => a.ends > now && a.onset <= end);
+  if (active.length > 0) {
+    unsafe = true;
+    reasons.push(`NWS ${active.map((a) => a.event).join(', ')}`);
+  }
+  if (unsafe) return { assessment: 'windy', gustMph, sustainedMph, reasons };
+
+  const calm =
+    gustMph !== null &&
+    sustainedMph !== null &&
+    gustMph < c.onGustMph &&
+    sustainedMph < c.onSustainedMph &&
+    snapshot.alerts !== null;
+  if (calm) return { assessment: 'calm', gustMph, sustainedMph, reasons: ['calm'] };
+  if (snapshot.alerts === null) reasons.push('wind alerts unknown');
+  else
+    reasons.push(
+      `between thresholds (restore below ${c.onGustMph} gust / ${c.onSustainedMph} sustained)`,
+    );
+  return { assessment: 'between', gustMph, sustainedMph, reasons };
+}
+
+/**
+ * The one on/off decision. Pure: no I/O, no clock reads. Turns the outlet off in wind, and back
+ * on only if the server turned it off, it is calm, the minimum time off has passed, and the Lutron
+ * schedule's window is open, so the server never fights the schedule.
+ */
+export function decide({
+  now,
+  snapshot,
+  outletOn,
+  hold,
+  windowOpen,
+  wind: c,
+}: DecideInput): Decision {
+  const w = assess(snapshot, now, c);
+  const out = (command: Decision['command'], h: Hold | null, extra: string[] = []): Decision => ({
+    command,
+    hold: h,
+    assessment: w.assessment,
+    gustMph: w.gustMph,
+    sustainedMph: w.sustainedMph,
+    reasons: [...w.reasons, ...extra],
+  });
+
+  if (w.assessment === 'windy') {
+    // On, or unknown: turn it off. Already off (e.g. by the schedule): leave it, take no hold.
+    if (outletOn !== false) return out('off', hold ?? { since: now });
+    return out(null, hold);
+  }
+  if (outletOn === true) return out(null, null); // on and not windy: nothing to hold
+  if (hold === null) return out(null, null);
+  if (!windowOpen) return out(null, null, ['outside the schedule window; hold released']);
+  if (w.assessment !== 'calm') return out(null, hold);
+  const offFor = (now.getTime() - hold.since.getTime()) / MINUTE;
+  if (offFor < c.minOffMinutes) {
+    return out(null, hold, [`off ${Math.floor(offFor)} of ${c.minOffMinutes} min minimum`]);
+  }
+  return out('on', null);
+}
