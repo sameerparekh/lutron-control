@@ -49,6 +49,12 @@ describe('loadConfig', () => {
     expect(loadConfig(REQUIRED).observationStation).toBe('KBDU');
   });
 
+  it('rejects a station id that is not an ICAO-style 4-character id', () => {
+    expect(problemsOf({ ...REQUIRED, NWS_OBSERVATION_STATION: 'Boulder' })).toContain(
+      'NWS_OBSERVATION_STATION',
+    );
+  });
+
   it('defaults to dry-run, and only an explicit DRY_RUN=false turns it off', () => {
     expect(loadConfig(REQUIRED).dryRun).toBe(true);
     expect(loadConfig({ ...REQUIRED, DRY_RUN: 'false' }).dryRun).toBe(false);

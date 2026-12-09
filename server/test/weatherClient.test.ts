@@ -49,7 +49,9 @@ describe('weather client', () => {
     expect(w.source).toBe('nws');
     expect(w.fetchedAt).toEqual(new Date('2026-12-09T00:52:00Z'));
     expect(w.gust).toHaveLength(127);
-    expect(w.observation?.at).toEqual(new Date('2026-12-09T00:15:00Z'));
+    expect(w.measured?.at).toEqual(new Date('2026-12-09T00:15:00Z'));
+    // Open-Meteo is not called while NWS answers.
+    expect(w.modelledCurrent).toBeNull();
     expect(w.alerts).toEqual([]);
     // When NWS last issued the forecast, so a stale-but-answering source can be told apart.
     expect(w.forecastIssuedAt).toEqual(new Date('2026-12-08T18:45:56Z'));
@@ -133,11 +135,14 @@ describe('weather client', () => {
     expect(timeouts.every((t) => t.ms === 15_000)).toBe(true);
   });
 
-  it('keeps the fresher measurement when NWS falls back', async () => {
-    // KBDU reads 00:15Z; Open-Meteo's current reading is 00:45Z.
+  it('keeps both the KBDU measurement and the modelled reading when NWS falls back', async () => {
+    // A measured gust in a downslope storm is what models miss, so it is never discarded
+    // just because the modelled reading is newer (KBDU 00:15Z, Open-Meteo 00:45Z).
     const net = fakeNetwork((url) => url.includes('/gridpoints/'));
     const client = createWeatherClient({ fetch: net.fetch, clock: now, ...BASE });
-    expect((await client.fetch()).observation?.at).toEqual(new Date('2026-12-09T00:45:00Z'));
+    const w = await client.fetch();
+    expect(w.measured?.at).toEqual(new Date('2026-12-09T00:15:00Z'));
+    expect(w.modelledCurrent?.at).toEqual(new Date('2026-12-09T00:45:00Z'));
   });
 
   it('reads the configured observation station', async () => {
@@ -183,7 +188,7 @@ describe('weather client', () => {
     await expect(client.fetch()).rejects.toThrow(/forecast/);
   });
 
-  it("uses Open-Meteo's current reading when NWS has neither forecast nor observation", async () => {
+  it("still has Open-Meteo's current reading when NWS has neither forecast nor observation", async () => {
     const net = fakeNetwork((url) => url.includes('/gridpoints/') || url.includes('/stations/'));
     const client = createWeatherClient({
       fetch: net.fetch,
@@ -191,6 +196,7 @@ describe('weather client', () => {
       ...BASE,
     });
     const w = await client.fetch();
-    expect(w.observation?.at).toEqual(new Date('2026-12-09T00:45:00Z'));
+    expect(w.measured).toBeNull();
+    expect(w.modelledCurrent?.at).toEqual(new Date('2026-12-09T00:45:00Z'));
   });
 });
