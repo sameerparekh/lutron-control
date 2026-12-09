@@ -76,7 +76,7 @@ const EnvSchema = z.object({
     .string()
     .refine(validTimeZone, 'must be an IANA time zone like America/Denver')
     .default('America/Denver'),
-  /** When the program turns the outlet on, in minutes relative to sunrise. */
+  /** When the program turns the outlet on, in minutes relative to sunrise (within ±12 h). */
   SCHEDULE_ON_SUNRISE_OFFSET_MINUTES: z.coerce.number().int().min(-720).max(720).default(-60),
   /** When the program turns the outlet off, local 24-hour time. */
   SCHEDULE_OFF_LOCAL_TIME: z

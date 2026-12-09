@@ -1,9 +1,10 @@
 import SunCalc from 'suncalc';
 
 /**
- * Mirrors the owner's Lutron app program (on 1 h before sunrise, off at 22:00; docs/plan.md).
- * The Lutron app is the real source; this copy exists only until the bridge's own schedule can
- * be read over LEAP (milestone 4 checks whether Caséta exposes it).
+ * Mirrors the owner's Lutron app program (values: SCHEDULE_* in server/src/config.ts). The Lutron
+ * app is the real source; this copy exists only until the bridge's own schedule can be read over
+ * LEAP (milestone 4 checks whether Caséta exposes it). A misconfigured window that never opens
+ * keeps the outlet off, which is the safe direction.
  */
 export interface ScheduleConfig {
   timeZone: string;
@@ -22,7 +23,6 @@ export interface ScheduleWindow {
 }
 
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
 
 /** Calendar date of `at` in `timeZone`. */
 function localDate(at: Date, timeZone: string): { y: number; m: number; d: number } {
@@ -80,6 +80,12 @@ export function scheduleWindow(now: Date, c: ScheduleConfig): ScheduleWindow {
   if (now < today.closesAt) {
     return { open: now >= today.opensAt, ...today };
   }
-  const tomorrow = windowFor(localDate(new Date(now.getTime() + DAY), c.timeZone), c);
+  // Next calendar day, not now + 24 h: on a DST night those differ.
+  const d = localDate(now, c.timeZone);
+  const next = new Date(Date.UTC(d.y, d.m - 1, d.d + 1));
+  const tomorrow = windowFor(
+    { y: next.getUTCFullYear(), m: next.getUTCMonth() + 1, d: next.getUTCDate() },
+    c,
+  );
   return { open: false, ...tomorrow };
 }
