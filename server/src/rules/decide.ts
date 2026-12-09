@@ -39,6 +39,16 @@ export interface Decision {
 
 const MINUTE = 60_000;
 
+/**
+ * Whether a measured reading is recent enough to count (WIND_MEASURED_MAX_AGE_MINUTES). The one
+ * definition: decide() uses it to judge, the status page to say when it is deciding without one.
+ */
+export const measuredFresh = (
+  r: WindReading,
+  now: Date,
+  c: Pick<WindConfig, 'measuredMaxAgeMinutes'>,
+): boolean => (now.getTime() - r.at.getTime()) / MINUTE <= c.measuredMaxAgeMinutes;
+
 /** At or above the gust shutoff threshold. Also used to flag values on the status page. */
 export const gustOver = (mph: number | null, c: WindConfig): boolean =>
   mph !== null && mph >= c.offGustMph;
@@ -89,7 +99,7 @@ function assess(snapshot: WindSnapshot | null, now: Date, c: WindConfig): Wind {
   }
 
   const readings = [snapshot.measured, snapshot.modelledCurrent].filter(
-    (r): r is WindReading => r !== null && ageMin(r.at) <= c.measuredMaxAgeMinutes,
+    (r): r is WindReading => r !== null && measuredFresh(r, now, c),
   );
   const max = (xs: (number | null)[]) =>
     xs.reduce<number | null>((m, x) => (x === null ? m : m === null ? x : Math.max(m, x)), null);

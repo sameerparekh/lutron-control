@@ -3,6 +3,7 @@ import type { Config, WindConfig } from '../config.js';
 import type { Outlet } from '../lutron/outlet.js';
 import {
   decide,
+  measuredFresh,
   gustOver,
   sustainedOver,
   type Assessment,
@@ -105,7 +106,8 @@ export interface ControllerDeps {
 export const LOG_SIZE = 200;
 /** Hours of forecast the status shows. Display only; decide() uses WIND_LOOKAHEAD_MINUTES. */
 export const FORECAST_HOURS = 12;
-const HOUR = 3_600_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const iso = (d: Date) => d.toISOString();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -158,9 +160,10 @@ export function createController({
     if (!hasWind(s.measured)) {
       return `${station}: the latest reports have no wind value; deciding on the forecast`;
     }
-    const age = Math.round((clock.now().getTime() - s.measured.at.getTime()) / 60_000);
-    const limit = config.wind.measuredMaxAgeMinutes;
-    if (age > limit) {
+    const now = clock.now();
+    if (!measuredFresh(s.measured, now, config.wind)) {
+      const age = Math.round((now.getTime() - s.measured.at.getTime()) / MINUTE);
+      const limit = config.wind.measuredMaxAgeMinutes;
       return `${station}: newest wind report is ${age} min old (limit ${limit}); deciding on the forecast`;
     }
     return null;
