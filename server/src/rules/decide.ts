@@ -185,8 +185,9 @@ export function decide({
       notes.push(
         `scheduled turn-on at ${fired.toISOString()} missed by ${Math.round(lateMin)} min`,
       );
-    } else if (outletOn === false && w.assessment === 'windy') {
-      // A hold from the turn-on: the outlet comes on once calm, through the restore below.
+    } else if (outletOn === false && (w.assessment === 'windy' || hold !== null)) {
+      // In wind, or while the server is already holding the outlet off for wind, the turn-on
+      // waits for the restore below: calm, and the minimum time off counted from the turn-on.
       return out(null, { since: fired }, ['scheduled turn-on skipped for wind']);
     } else if (outletOn === false) {
       return out('on', null, ['scheduled turn-on']);

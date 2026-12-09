@@ -119,10 +119,11 @@ export function scheduleWindow(now: Date, s: ZoneSchedule): ScheduleWindow {
   past.forEach((o, i) => {
     if (!o.on) lastOff = i;
   });
-  // Every event since the last "off" turned the zone on; the window opened with the first.
+  // Every event since the last "off" turned the zone on. As before the server's own turn-on
+  // existed, opensAt is the latest "on" (decide() treats a hold from before it as stale).
   const sinceOff = past.slice(lastOff + 1);
   const open = sinceOff.length > 0;
-  const opensAt = open ? sinceOff[0]!.at : (all.find((o) => o.at > now && o.on)?.at ?? null);
+  const opensAt = open ? sinceOff.at(-1)!.at : (all.find((o) => o.at > now && o.on)?.at ?? null);
   const closesAt = opensAt ? (all.find((o) => o.at > opensAt && !o.on)?.at ?? null) : null;
   const serverOnAt = open ? ([...sinceOff].reverse().find((o) => o.server)?.at ?? null) : null;
   const nextServerOnAt = all.find((o) => o.server && o.at > now)?.at ?? null;

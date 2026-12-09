@@ -176,4 +176,19 @@ describe("scheduleWindow: the server's own turn-on (SERVER_ON_AT)", () => {
     });
     expect(w.serverOnAt).toEqual(new Date('2026-12-09T13:30:00Z'));
   });
+
+  it('keeps opensAt at the latest "on" event when two fire in one window', () => {
+    const twoOns: ZoneSchedule = {
+      ...SCHEDULE,
+      events: [
+        { name: 'early', days: EVERY_DAY, time: { kind: 'fixed', hour: 6, minute: 0 }, on: true },
+        { name: 'late', days: EVERY_DAY, time: { kind: 'fixed', hour: 7, minute: 0 }, on: true },
+        SCHEDULE.events[1]!,
+      ],
+    };
+    // 08:00 MST: the window opened at 06:00 and was turned on again at 07:00.
+    const w = scheduleWindow(new Date('2026-12-09T15:00:00Z'), twoOns);
+    expect(w.open).toBe(true);
+    expect(w.opensAt).toEqual(new Date('2026-12-09T14:00:00Z'));
+  });
 });

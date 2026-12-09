@@ -439,6 +439,20 @@ describe('service loop', () => {
     expect(saved.hold).toEqual({ since: '2026-12-09T00:52:00.000Z' });
   });
 
+  it('resumes a hold from a state file written before serverOnDone existed', async () => {
+    writeFileSync(
+      join(stateDir, 'state.json'),
+      JSON.stringify({ hold: { since: '2026-12-08T23:30:00.000Z' } }),
+    );
+    bridge.levels.set(ZONE, 0);
+    const { app } = await start();
+    expect(logs.some((l) => /unreadable/i.test(l.msg))).toBe(false);
+    net.windScale = 0.5;
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(100);
+    expect((await status(app)).log[0]).toMatchObject({ command: 'on', sent: true });
+  });
+
   it('starts without a hold, and says so, when the state file is unreadable', async () => {
     writeFileSync(join(stateDir, 'state.json'), '{not json');
     bridge.levels.set(ZONE, 0);

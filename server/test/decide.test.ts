@@ -371,4 +371,12 @@ describe("decide: the server's own turn-on (SERVER_ON_AT)", () => {
     const d = decide(input({ serverOn: { at: null, doneAt: at(-600), graceMinutes: 60 } }));
     expect(d.serverOnDone).toEqual(at(-600));
   });
+
+  it('does not cut short a wind hold already running in the window, even between thresholds', () => {
+    const d = decide(due({ snapshot: between, hold: { since: at(-10) } }));
+    expect(d.command).toBeNull();
+    // The minimum time off now counts from the turn-on; the restore needs calm, as always.
+    expect(d.hold).toEqual({ since: FIRED });
+    expect(d.serverOnDone).toEqual(FIRED);
+  });
 });

@@ -79,7 +79,8 @@ async function main(): Promise<void> {
   await app.listen({ host: config.host, port: config.port });
 
   // Besides the regular poll, wake for the server's own turn-on, so it is on time, not up to a
-  // poll interval late. Re-armed after every tick.
+  // poll interval late. Re-armed after every tick. That wake is a full tick, so it adds one
+  // weather fetch a day outside WEATHER_POLL_MINUTES; the turn-on must be judged on fresh wind.
   let wake: NodeJS.Timeout | undefined;
   const tick = async () => {
     await controller.tick();
