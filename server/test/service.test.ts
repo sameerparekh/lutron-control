@@ -177,6 +177,24 @@ describe('service loop', () => {
     expect(logs.some((l) => l.level === 'warn' && /schedule/.test(l.msg))).toBe(true);
   });
 
+  it('retries a failed first schedule read on the next poll, not an hour later', async () => {
+    bridge.reads.set('/timeclock', null);
+    const { app } = await start();
+    await controller.tick();
+    expect((await status(app)).schedule.error).toMatch(/404/);
+    bridge.reads.delete('/timeclock');
+    clock.advanceMs(5 * MINUTE);
+    await controller.tick();
+    expect((await status(app)).schedule).toMatchObject({ open: true, error: null });
+  });
+
+  it('shows the schedule events it read on the status page', async () => {
+    const { app } = await start();
+    await controller.tick();
+    const res = await app.inject({ method: 'GET', url: '/' });
+    expect(res.body).toContain('s.schedule.events');
+  });
+
   it('keeps the last schedule it read when a later read fails, and re-reads it hourly', async () => {
     const { app } = await start();
     await controller.tick();

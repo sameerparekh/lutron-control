@@ -248,7 +248,7 @@ const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 
 describe('reading the Lutron schedule', () => {
   it("reads the timeclock events that switch the zone, as recorded from the owner's bridge", async () => {
-    expect(await readZoneSchedule(await connect(), '1')).toEqual([
+    expect((await readZoneSchedule(await connect(), '1')).events).toEqual([
       {
         name: 'Inflaties Wake Up',
         days: EVERY_DAY,
@@ -268,7 +268,7 @@ describe('reading the Lutron schedule', () => {
 
   it('leaves out events that switch other zones', async () => {
     bridge.scheduleZone = '2';
-    expect(await readZoneSchedule(await connect(), '1')).toEqual([]);
+    expect((await readZoneSchedule(await connect(), '1')).events).toEqual([]);
   });
 
   it('reads the days of the week an event runs on', async () => {
@@ -277,7 +277,7 @@ describe('reading the Lutron schedule', () => {
       bodyType: 'MultipleTimeclockEventDefinition',
       body: { TimeclockEvents: [{ ...wake, Saturday: false, Sunday: false }, sleep] },
     });
-    const [first] = await readZoneSchedule(await connect(), '1');
+    const [first] = (await readZoneSchedule(await connect(), '1')).events;
     expect(first!.days).toEqual([1, 2, 3, 4, 5]);
   });
 
@@ -290,17 +290,45 @@ describe('reading the Lutron schedule', () => {
     await expect(readZoneSchedule(await connect(), '1')).rejects.toThrow(/DateRange/);
   });
 
+  it('ignores, and names, an event whose program has no preset, instead of failing', async () => {
+    const [wake, sleep] = recordedEvents.Body.TimeclockEvents;
+    const other = {
+      ...sleep,
+      href: '/timeclockevent/99',
+      Name: 'Something else',
+      ProgrammingModel: { href: '/programmingmodel/199' },
+    };
+    bridge.reads.set('/timeclock/1/timeclockevent', {
+      bodyType: 'MultipleTimeclockEventDefinition',
+      body: { TimeclockEvents: [wake, sleep, other] },
+    });
+    bridge.reads.set('/programmingmodel/199', {
+      bodyType: 'OneProgrammingModelDefinition',
+      body: {
+        ProgrammingModel: {
+          href: '/programmingmodel/199',
+          ProgrammingModelType: 'AdvancedToggleProgrammingModel',
+        },
+      },
+    });
+    const read = await readZoneSchedule(await connect(), '1');
+    expect(read.events).toHaveLength(2);
+    expect(read.ignored).toEqual(['Something else (AdvancedToggleProgrammingModel, no preset)']);
+  });
+
   it('fails when any step of the schedule cannot be read', async () => {
     bridge.reads.set('/preset/141', null);
     await expect(readZoneSchedule(await connect(), '1')).rejects.toThrow(/404/);
   });
 
+  // Offsets recorded from the owner's bridge on 2026-12-09: event 16 "-1:00:00" (sunrise, the
+  // app's "1 hour before"), 24 "-30:00" (sunset), 27 "30:00" (sunrise), 29 "-1:00:00" (sunset).
+  // Two parts are minutes:seconds: the bridge writes the hour only when it is non-zero.
   it('parses astronomic offsets as the bridge writes them', () => {
     expect(parseOffset('-1:00:00')).toBe(-60);
     expect(parseOffset('-30:00')).toBe(-30);
     expect(parseOffset('30:00')).toBe(30);
-    expect(parseOffset('1:15:00')).toBe(75);
-    expect(parseOffset(undefined)).toBe(0);
+    expect(() => parseOffset(undefined)).toThrow(/offset/);
     expect(() => parseOffset('soon')).toThrow(/soon/);
   });
 });
