@@ -200,3 +200,62 @@ describe('weather client', () => {
     expect(w.modelledCurrent?.at).toEqual(new Date('2026-12-09T00:45:00Z'));
   });
 });
+
+describe('measured wind when the latest KBDU report has no wind value', () => {
+  // Recorded 2026-12-09T02:14Z. NWS publishes a KBDU report before its wind passes QC, so
+  // /observations/latest can carry windSpeed null (seen live at 02:08Z for the 01:35Z report).
+  // The 23:55Z report in this recording is such a record; it stands in for /latest here.
+  const REC = join(import.meta.dirname, 'fixtures/weather/20261209T0214Z');
+  const rec = (name: string) => readFileSync(join(REC, name), 'utf8');
+  const recent = JSON.parse(rec('nws-kbdu-recent.json')) as {
+    features: { properties: { timestamp: string; windSpeed: { value: number | null } } }[];
+  };
+  const noWind = recent.features.find((f) => f.properties.windSpeed.value === null)!;
+
+  function network(listUp: boolean) {
+    const requests: string[] = [];
+    const fetch: Fetch = async (url) => {
+      requests.push(url);
+      const routes: [RegExp, () => string][] = [
+        [/\/points\//, () => rec('nws-points.json')],
+        [/\/gridpoints\//, () => rec('nws-gridpoints.json')],
+        [/\/alerts\/active\?point=/, () => rec('nws-alerts-active.json')],
+        [/\/observations\/latest$/, () => JSON.stringify(noWind)],
+        [/\/observations\?limit=/, () => rec('nws-kbdu-recent.json')],
+      ];
+      const route = routes.find(([re]) => re.test(url));
+      if (!route || (!listUp && /observations\?limit=/.test(url))) {
+        return new Response('unavailable', { status: 503 });
+      }
+      return new Response(route[1](), { status: 200 });
+    };
+    return { fetch, requests };
+  }
+
+  it('uses the newest recent report that has a wind value', async () => {
+    const net = network(true);
+    const client = createWeatherClient({
+      fetch: net.fetch,
+      clock: new TestClock('2026-12-09T02:14:00Z'),
+      ...BASE,
+    });
+    const w = await client.fetch();
+    expect(noWind.properties.timestamp).toBe('2026-12-08T23:55:00+00:00');
+    expect(w.measured?.at).toEqual(new Date('2026-12-09T01:35:00Z'));
+    expect(w.measured?.sustainedMph).toBeCloseTo(14.76 / 1.609344, 2);
+    // KBDU leaves gusts empty in every report of the recording.
+    expect(w.measured?.gustMph).toBeNull();
+    expect(net.requests.some((u) => u.includes('/stations/KBDU/observations?limit='))).toBe(true);
+  });
+
+  it('keeps the no-wind report when the recent list is unavailable', async () => {
+    const net = network(false);
+    const client = createWeatherClient({
+      fetch: net.fetch,
+      clock: new TestClock('2026-12-09T02:14:00Z'),
+      ...BASE,
+    });
+    const w = await client.fetch();
+    expect(w.measured).toMatchObject({ sustainedMph: null, gustMph: null });
+  });
+});

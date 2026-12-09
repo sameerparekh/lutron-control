@@ -299,6 +299,16 @@ describe('service loop', () => {
     }
   });
 
+  it('warns, and says so on the status API, when KBDU gives no wind value', async () => {
+    const { app } = await start();
+    net.observationWithoutWind = true;
+    await controller.tick();
+    const s = await status(app);
+    expect(s.weather.measured).toMatchObject({ sustainedMph: null });
+    expect(s.weather.measuredNote).toMatch(/no wind value/);
+    expect(logs.some((l) => l.level === 'warn' && /KBDU.*no wind value/.test(l.msg))).toBe(true);
+  });
+
   it('serves the status page with the dry-run banner', async () => {
     const { app } = await start({ DRY_RUN: 'true' });
     await controller.tick();
