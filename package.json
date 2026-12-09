@@ -15,7 +15,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "npm test -w server",
-    "hooks:install": "git config core.hooksPath .githooks"
+    "hooks:install": "git config core.hooksPath .githooks",
+    "zones": "npm run zones -w server"
   },
   "devDependencies": {
     "@eslint/js": "^9.14.0",

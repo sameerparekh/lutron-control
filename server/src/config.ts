@@ -22,6 +22,10 @@ const coordinate = (limit: number) =>
 const EnvSchema = z.object({
   /** Caséta Smart Bridge address on the LAN. */
   LUTRON_BRIDGE_HOST: z.string().min(1),
+  /** LEAP port on the bridge; 8081 on every Caséta Smart Bridge. Overridden only by tests. */
+  LUTRON_BRIDGE_PORT: z.coerce.number().int().min(1).max(65535).default(8081),
+  /** How long the TLS connect, and then each LEAP request, may wait for the bridge. */
+  LUTRON_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(60).default(10),
   /** Directory with the LEAP pairing output (client.crt, client.key, bridge-ca.crt). */
   LUTRON_CERT_DIR: z.string().min(1),
   /** Zone name of the outlet that powers the inflatables. Unknown to the bridge = boot failure. */
@@ -111,7 +115,7 @@ export interface WindConfig {
 }
 
 export interface Config {
-  lutron: { bridgeHost: string; certDir: string; zoneName: string };
+  lutron: LutronConnectionConfig & { zoneName: string };
   location: { latitude: number; longitude: number };
   nwsUserAgent: string;
   observationStation: string;
@@ -122,6 +126,13 @@ export interface Config {
   host: string;
   port: number;
   logLevel: z.infer<typeof EnvSchema>['LOG_LEVEL'];
+}
+
+export interface LutronConnectionConfig {
+  bridgeHost: string;
+  bridgePort: number;
+  certDir: string;
+  requestTimeoutMs: number;
 }
 
 export class ConfigError extends Error {
@@ -170,8 +181,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 
   return {
     lutron: {
-      bridgeHost: e.LUTRON_BRIDGE_HOST,
-      certDir: e.LUTRON_CERT_DIR,
+      ...lutronConnection(e),
       zoneName: e.LUTRON_ZONE_NAME,
     },
     location: { latitude: e.LATITUDE, longitude: e.LONGITUDE },
@@ -205,4 +215,32 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     port: e.PORT,
     logLevel: e.LOG_LEVEL,
   };
+}
+
+function lutronConnection(e: z.infer<typeof LutronSchema>): LutronConnectionConfig {
+  return {
+    bridgeHost: e.LUTRON_BRIDGE_HOST,
+    bridgePort: e.LUTRON_BRIDGE_PORT,
+    certDir: e.LUTRON_CERT_DIR,
+    requestTimeoutMs: e.LUTRON_REQUEST_TIMEOUT_SECONDS * 1000,
+  };
+}
+
+const LutronSchema = EnvSchema.pick({
+  LUTRON_BRIDGE_HOST: true,
+  LUTRON_BRIDGE_PORT: true,
+  LUTRON_CERT_DIR: true,
+  LUTRON_REQUEST_TIMEOUT_SECONDS: true,
+});
+
+/**
+ * Just what it takes to reach the bridge, for the zones CLI, which runs before the outlet's
+ * zone name is known. Same fields and defaults as loadConfig: they come from one schema.
+ */
+export function loadLutronConfig(env: Record<string, string | undefined>): LutronConnectionConfig {
+  const parsed = LutronSchema.safeParse(env);
+  if (!parsed.success) {
+    throw new ConfigError(parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`));
+  }
+  return lutronConnection(parsed.data);
 }

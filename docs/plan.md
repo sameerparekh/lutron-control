@@ -8,7 +8,7 @@ Turn off the Caséta-switched outdoor outlet (Lutron app name: probably "Garage 
 
 ## Lutron
 
-Sources: [pylutron-caseta](https://github.com/gurumitts/pylutron-caseta) (Home Assistant's LEAP client: `leap-scan`, `lap-pair`), [openHAB LEAP notes](https://www.openhab.org/addons/bindings/lutron/doc/leapnotes), [lutron-leap-js](https://github.com/thenewwazoo/lutron-leap-js). Ports and request shapes are to be verified against the library source and the real bridge in milestone 4, and cited there.
+Sources: [pylutron-caseta](https://github.com/gurumitts/pylutron-caseta) (Home Assistant's LEAP client: `leap-scan`, `lap-pair`), [openHAB LEAP notes](https://www.openhab.org/addons/bindings/lutron/doc/leapnotes), [lutron-leap-js](https://github.com/thenewwazoo/lutron-leap-js). Framing (CRLF-delimited JSON, `ClientTag` pairing), the `GoToLevel` command and the chain-only certificate check follow pylutron-caseta `leap.py` / `smartbridge.py`; the `/device` test fixture is its recorded response (`server/test/fixtures/lutron/README.md`). Still to check on the real bridge: a recorded `/device` from this house.
 
 - Caséta Smart Bridge 2 / Pro speak **LEAP**: JSON over TLS on port 8081.
 - One-time **LAP pairing** on port 8083 while the bridge's button is pressed yields a client cert, its key and the bridge CA (`docs/process/secrets.md`).
