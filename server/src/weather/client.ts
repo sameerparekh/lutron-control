@@ -5,12 +5,17 @@ import { parseOpenMeteo } from './openMeteo.js';
 import type { WindPeriod, WindReading } from './units.js';
 
 /** The subset of the global fetch the client uses; injected so tests fake the network. */
-export type Fetch = (url: string, init?: { headers?: Record<string, string> }) => Promise<Response>;
+export type Fetch = (
+  url: string,
+  init?: { headers?: Record<string, string>; signal?: AbortSignal },
+) => Promise<Response>;
 
 /** Everything the rule needs to know about the wind, from whichever source answered. */
 export interface WindSnapshot {
   source: 'nws' | 'open-meteo';
   fetchedAt: Date;
+  /** When the source issued this forecast; null when the source doesn't say (Open-Meteo). */
+  forecastIssuedAt: Date | null;
   sustained: WindPeriod[];
   gust: WindPeriod[];
   /** Latest measured wind, or null if no observation could be read. */
@@ -24,31 +29,52 @@ export interface WeatherClientDeps {
   clock: Clock;
   location: { latitude: number; longitude: number };
   userAgent: string;
+  /** Per-request timeout, so a hung call falls back instead of holding up the poll. */
+  requestTimeoutMs?: number;
 }
 
 const NWS = 'https://api.weather.gov';
 /** Boulder Municipal Airport, the observation station closest to the house. */
 const OBSERVATION_STATION = 'KBDU';
 
+/** Default per-request timeout. NWS usually answers in about a second. */
+const REQUEST_TIMEOUT_MS = 15_000;
+/** NWS says a point's grid can change, so the /points lookup is refreshed daily. */
+const GRID_LOOKUP_TTL_MS = 24 * 3_600_000;
+
 const Points = z.object({ properties: z.object({ forecastGridData: z.string().url() }) });
 
-export function createWeatherClient({ fetch, clock, location, userAgent }: WeatherClientDeps) {
+export function createWeatherClient({
+  fetch,
+  clock,
+  location,
+  userAgent,
+  requestTimeoutMs = REQUEST_TIMEOUT_MS,
+}: WeatherClientDeps) {
   const point = `${location.latitude},${location.longitude}`;
-  let gridUrl: string | undefined;
+  let grid: { url: string; lookedUpAt: number } | undefined;
 
   async function getJson(url: string, nws: boolean): Promise<unknown> {
     const headers: Record<string, string> = nws
       ? { 'User-Agent': userAgent, Accept: 'application/geo+json' }
       : {};
-    const res = await fetch(url, { headers });
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(requestTimeoutMs) });
     if (!res.ok) throw new Error(`${url} answered ${res.status}`);
     return res.json();
   }
 
   async function nwsForecast() {
-    gridUrl ??= Points.parse(await getJson(`${NWS}/points/${point}`, true)).properties
-      .forecastGridData;
-    return parseNwsGrid(await getJson(gridUrl, true));
+    const now = clock.now().getTime();
+    if (!grid || now - grid.lookedUpAt >= GRID_LOOKUP_TTL_MS) {
+      const points = Points.parse(await getJson(`${NWS}/points/${point}`, true));
+      grid = { url: points.properties.forecastGridData, lookedUpAt: now };
+    }
+    try {
+      return parseNwsGrid(await getJson(grid.url, true));
+    } catch (e) {
+      grid = undefined; // the grid may have moved; look it up again next time
+      throw e;
+    }
   }
 
   async function openMeteo() {
@@ -80,7 +106,14 @@ export function createWeatherClient({ fetch, clock, location, userAgent }: Weath
         orNull(getJson(`${NWS}/alerts/active?point=${point}`, true).then(parseNwsAlerts)),
       ]);
       if (!('failed' in forecast)) {
-        return { source: 'nws', fetchedAt, ...pick(forecast), observation, alerts };
+        return {
+          source: 'nws',
+          fetchedAt,
+          forecastIssuedAt: forecast.updatedAt,
+          ...pick(forecast),
+          observation,
+          alerts,
+        };
       }
       let fallback;
       try {
@@ -91,6 +124,7 @@ export function createWeatherClient({ fetch, clock, location, userAgent }: Weath
       return {
         source: 'open-meteo',
         fetchedAt,
+        forecastIssuedAt: null,
         ...pick(fallback),
         observation: observation ?? fallback.current,
         alerts,

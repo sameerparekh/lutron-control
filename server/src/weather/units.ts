@@ -31,11 +31,20 @@ export function toMph(value: number, unit: string): number {
   return value * factor;
 }
 
-/** Highest value among the periods that overlap [from, to), or null if none do. */
+/**
+ * Highest value among the periods that overlap [from, to). Returns null unless the periods
+ * cover the whole window: an hour with no data must never count as calm.
+ */
 export function maxInWindow(periods: readonly WindPeriod[], from: Date, to: Date): number | null {
+  const overlapping = periods
+    .filter((p) => p.start < to && p.end > from)
+    .sort((a, b) => a.start.getTime() - b.start.getTime());
+  let coveredUntil = from.getTime();
   let max: number | null = null;
-  for (const p of periods) {
-    if (p.start < to && p.end > from && (max === null || p.mph > max)) max = p.mph;
+  for (const p of overlapping) {
+    if (p.start.getTime() > coveredUntil) return null;
+    coveredUntil = Math.max(coveredUntil, p.end.getTime());
+    if (max === null || p.mph > max) max = p.mph;
   }
-  return max;
+  return coveredUntil >= to.getTime() ? max : null;
 }

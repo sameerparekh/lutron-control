@@ -1,13 +1,16 @@
 import { z } from 'zod';
 import { toMph, type WindPeriod, type WindReading } from './units.js';
 
+/** An ISO-8601 instant with an offset, as NWS sends them; anything else is rejected. */
+const Instant = z.string().datetime({ offset: true });
+
 const Series = z.object({
   uom: z.string(),
   values: z.array(z.object({ validTime: z.string(), value: z.number().nullable() })),
 });
 
 const Grid = z.object({
-  properties: z.object({ updateTime: z.string(), windSpeed: Series, windGust: Series }),
+  properties: z.object({ updateTime: Instant, windSpeed: Series, windGust: Series }),
 });
 
 export interface NwsGrid {
@@ -23,8 +26,9 @@ function parseValidTime(validTime: string): { start: Date; end: Date } {
   const [startText, duration] = validTime.split('/');
   const m = duration ? DURATION.exec(duration) : null;
   const start = new Date(startText ?? '');
-  if (!m || Number.isNaN(start.getTime())) throw new Error(`bad NWS validTime "${validTime}"`);
-  const minutes = Number(m[1] ?? 0) * 1440 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
+  const minutes = m ? Number(m[1] ?? 0) * 1440 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0) : 0;
+  if (!m || minutes === 0 || Number.isNaN(start.getTime()))
+    throw new Error(`bad NWS validTime "${validTime}"`);
   return { start, end: new Date(start.getTime() + minutes * 60_000) };
 }
 
@@ -46,7 +50,7 @@ export function parseNwsGrid(raw: unknown): NwsGrid {
 
 const Quantity = z.object({ unitCode: z.string(), value: z.number().nullable() });
 const Observation = z.object({
-  properties: z.object({ timestamp: z.string(), windSpeed: Quantity, windGust: Quantity }),
+  properties: z.object({ timestamp: Instant, windSpeed: Quantity, windGust: Quantity }),
 });
 
 const mphOf = (q: z.infer<typeof Quantity>) =>
@@ -62,7 +66,11 @@ export function parseNwsObservation(raw: unknown): WindReading {
   };
 }
 
-/** NWS event names that count as a wind alert. */
+/**
+ * NWS event names that count as a wind alert. The first three appear in the recorded
+ * nationwide sample (fixtures/weather/20261209T0053Z/nws-alerts-wind-sample.json); Extreme Wind
+ * Warning is NWS's product for imminent hurricane-force wind and is kept to fail safe.
+ */
 export const WIND_ALERT_EVENTS = [
   'Wind Advisory',
   'High Wind Watch',
@@ -83,10 +91,10 @@ const Alerts = z.object({
         event: z.string(),
         status: z.string(),
         messageType: z.string(),
-        onset: z.string().nullable().optional(),
-        effective: z.string().nullable().optional(),
-        ends: z.string().nullable().optional(),
-        expires: z.string().nullable().optional(),
+        onset: Instant.nullable().optional(),
+        effective: Instant.nullable().optional(),
+        ends: Instant.nullable().optional(),
+        expires: Instant.nullable().optional(),
       }),
     }),
   ),
