@@ -36,11 +36,28 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t lutron-control:ci .
+      # Boot with an empty environment: config validation must reject it and name the problems,
+      # which proves the built image starts node on the compiled entry point.
+      - name: Image boots and refuses missing config
+        run: |
+          set +e
+          out=$(docker run --rm lutron-control:ci 2>&1); code=$?
+          echo "$out"
+          test "$code" -ne 0 && echo "$out" | grep -q LUTRON_BRIDGE_HOST
+      - run: docker compose config --quiet
+        env: { LUTRON_CERT_DIR: /tmp }
+
   # Single required status check for branch protection (scripts/branch-protection.sh).
   ci:
     name: CI
     if: always()
-    needs: [lint, server]
+    needs: [lint, server, image]
     runs-on: ubuntu-latest
     steps:
       - name: All jobs passed or were skipped

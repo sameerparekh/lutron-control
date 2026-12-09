@@ -1,0 +1,31 @@
+# Run on the LAN host next to the Caséta bridge: `scripts/deploy.sh` (or `docker compose up -d --build`).
+# Reads ./.env (see .env.example). The pairing certificates are mounted read-only; they never
+# enter the image (docs/process/secrets.md).
+services:
+  lutron-control:
+    build: .
+    image: lutron-control:local
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Inside the container the certificates are always at /certs, wherever they are on the host.
+      LUTRON_CERT_DIR: /certs
+      HOST: 0.0.0.0
+      PORT: '8080'
+    # Run as the owner of the certificate files, so a mode-600 key stays readable only to them.
+    user: '${LUTRON_UID:-1000}:${LUTRON_GID:-1000}'
+    volumes:
+      - '${LUTRON_CERT_DIR:-./certs}:/certs:ro'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8080/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    ports:
+      - '${HTTP_PORT:-8080}:8080'
