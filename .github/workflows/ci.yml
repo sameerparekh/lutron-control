@@ -22,7 +22,7 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
       - run: .github/scripts/check-todos.sh
-      - run: shellcheck scripts/*.sh .githooks/* .github/scripts/*.sh
+      - run: shellcheck -x scripts/*.sh scripts/lib/*.sh .githooks/* .github/scripts/*.sh
 
   server:
     name: Server typecheck & tests
@@ -53,6 +53,33 @@ jobs:
       # .env is gitignored; the example stands in for it so compose can resolve env_file.
       - run: cp .env.example .env && docker compose config --quiet
         env: { LUTRON_CERT_DIR: /tmp }
+
+  # CD: on main, once every check has passed, publish the image that plex runs. plex pulls
+  # :latest every few minutes (scripts/update.sh), so a merge reaches it without anyone deploying.
+  publish:
+    name: Publish image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [lint, server, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/lutron-control
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+      - name: Build and push :latest and :sha-<commit>
+        run: |
+          docker build \
+            --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
+            --label org.opencontainers.image.revision=${{ github.sha }} \
+            -t "$IMAGE:latest" -t "$IMAGE:sha-${{ github.sha }}" .
+          docker push "$IMAGE:sha-${{ github.sha }}"
+          docker push "$IMAGE:latest"
 
   # Single required status check for branch protection (scripts/branch-protection.sh).
   ci:
