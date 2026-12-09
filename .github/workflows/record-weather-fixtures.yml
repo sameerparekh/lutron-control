@@ -1,0 +1,28 @@
+name: Record weather fixtures
+
+# The dev sandbox can't reach api.weather.gov (or GitHub's artifact storage), so CI records
+# real responses and commits them to the branch under server/test/fixtures/weather/<stamp>/.
+# On demand only: a pull_request trigger re-runs on every push to a PR that contains this file.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  record:
+    # Recordings land on a working branch and reach main through a reviewed PR.
+    if: github.ref_name != 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - run: scripts/record-weather-fixtures.sh
+      - name: Commit the recording to the branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add server/test/fixtures/weather
+          git commit -m "Record weather fixtures (CI)"
+          git push

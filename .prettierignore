@@ -3,3 +3,5 @@ dist
 coverage
 package-lock.json
 *.md
+# Recorded API responses are kept byte-for-byte as served.
+server/test/fixtures/weather

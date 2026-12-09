@@ -7,6 +7,7 @@ const REQUIRED = {
   LUTRON_ZONE_NAME: 'Garage Outdoor',
   LATITUDE: '40.015',
   LONGITUDE: '-105.2705',
+  NWS_OBSERVATION_STATION: 'KBDU',
   NWS_USER_AGENT: 'lutron-control (github.com/sameerparekh/lutron-control)',
 };
 
@@ -38,6 +39,20 @@ describe('loadConfig', () => {
       staleFailsafeMinutes: 180,
       pollMinutes: 15,
     });
+  });
+
+  it('reads the weather request timeout, defaulting to 15 seconds', () => {
+    expect(loadConfig(REQUIRED).weatherRequestTimeoutMs).toBe(15_000);
+    expect(
+      loadConfig({ ...REQUIRED, WEATHER_REQUEST_TIMEOUT_SECONDS: '5' }).weatherRequestTimeoutMs,
+    ).toBe(5_000);
+    expect(loadConfig(REQUIRED).observationStation).toBe('KBDU');
+  });
+
+  it('rejects a station id that is not an ICAO-style 4-character id', () => {
+    expect(problemsOf({ ...REQUIRED, NWS_OBSERVATION_STATION: 'Boulder' })).toContain(
+      'NWS_OBSERVATION_STATION',
+    );
   });
 
   it('defaults to dry-run, and only an explicit DRY_RUN=false turns it off', () => {
