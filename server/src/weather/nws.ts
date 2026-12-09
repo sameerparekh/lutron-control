@@ -25,7 +25,7 @@ const DURATION = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$/;
 function parseValidTime(validTime: string): { start: Date; end: Date } {
   const [startText, duration] = validTime.split('/');
   const m = duration ? DURATION.exec(duration) : null;
-  const start = new Date(startText ?? '');
+  const start = Instant.safeParse(startText).success ? new Date(startText!) : new Date(NaN);
   const minutes = m ? Number(m[1] ?? 0) * 1440 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0) : 0;
   if (!m || minutes === 0 || Number.isNaN(start.getTime()))
     throw new Error(`bad NWS validTime "${validTime}"`);
@@ -67,16 +67,10 @@ export function parseNwsObservation(raw: unknown): WindReading {
 }
 
 /**
- * NWS event names that count as a wind alert. The first three appear in the recorded
- * nationwide sample (fixtures/weather/20261209T0053Z/nws-alerts-wind-sample.json); Extreme Wind
- * Warning is NWS's product for imminent hurricane-force wind and is kept to fail safe.
+ * NWS event names that count as a wind alert, as they appear in the recorded nationwide sample
+ * (server/test/fixtures/weather/20261209T0053Z/nws-alerts-wind-sample.json).
  */
-export const WIND_ALERT_EVENTS = [
-  'Wind Advisory',
-  'High Wind Watch',
-  'High Wind Warning',
-  'Extreme Wind Warning',
-] as const;
+export const WIND_ALERT_EVENTS = ['Wind Advisory', 'High Wind Watch', 'High Wind Warning'] as const;
 
 export interface WindAlert {
   event: string;

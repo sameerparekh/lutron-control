@@ -11,6 +11,8 @@ permissions:
 
 jobs:
   record:
+    # Recordings land on a working branch and reach main through a reviewed PR.
+    if: github.ref_name != 'main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

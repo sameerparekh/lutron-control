@@ -29,17 +29,21 @@ export interface WeatherClientDeps {
   clock: Clock;
   location: { latitude: number; longitude: number };
   userAgent: string;
-  /** Per-request timeout, so a hung call falls back instead of holding up the poll. */
-  requestTimeoutMs?: number;
+  /** NWS observation station id (config: NWS_OBSERVATION_STATION). */
+  station: string;
+  /** Per-request timeout (config: WEATHER_REQUEST_TIMEOUT_SECONDS). */
+  requestTimeoutMs: number;
+  /** Makes the abort signal for a request's timeout; injected so tests fire it explicitly. */
+  timeoutSignal?: (ms: number) => AbortSignal;
 }
 
 const NWS = 'https://api.weather.gov';
-/** Boulder Municipal Airport, the observation station closest to the house. */
-const OBSERVATION_STATION = 'KBDU';
 
-/** Default per-request timeout. NWS usually answers in about a second. */
-const REQUEST_TIMEOUT_MS = 15_000;
-/** NWS says a point's grid can change, so the /points lookup is refreshed daily. */
+/**
+ * How long the /points lookup is reused. NWS: "the office and gridX/gridY values can
+ * occasionally change", so re-check periodically
+ * (https://www.weather.gov/documentation/services-web-api). Daily is our choice.
+ */
 const GRID_LOOKUP_TTL_MS = 24 * 3_600_000;
 
 const Points = z.object({ properties: z.object({ forecastGridData: z.string().url() }) });
@@ -49,7 +53,9 @@ export function createWeatherClient({
   clock,
   location,
   userAgent,
-  requestTimeoutMs = REQUEST_TIMEOUT_MS,
+  station,
+  requestTimeoutMs,
+  timeoutSignal = (ms) => AbortSignal.timeout(ms),
 }: WeatherClientDeps) {
   const point = `${location.latitude},${location.longitude}`;
   let grid: { url: string; lookedUpAt: number } | undefined;
@@ -58,7 +64,7 @@ export function createWeatherClient({
     const headers: Record<string, string> = nws
       ? { 'User-Agent': userAgent, Accept: 'application/geo+json' }
       : {};
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(requestTimeoutMs) });
+    const res = await fetch(url, { headers, signal: timeoutSignal(requestTimeoutMs) });
     if (!res.ok) throw new Error(`${url} answered ${res.status}`);
     return res.json();
   }
@@ -99,9 +105,7 @@ export function createWeatherClient({
       const [forecast, observation, alerts] = await Promise.all([
         nwsForecast().catch((e: unknown) => ({ failed: e })),
         orNull(
-          getJson(`${NWS}/stations/${OBSERVATION_STATION}/observations/latest`, true).then(
-            parseNwsObservation,
-          ),
+          getJson(`${NWS}/stations/${station}/observations/latest`, true).then(parseNwsObservation),
         ),
         orNull(getJson(`${NWS}/alerts/active?point=${point}`, true).then(parseNwsAlerts)),
       ]);
@@ -126,7 +130,7 @@ export function createWeatherClient({
         fetchedAt,
         forecastIssuedAt: null,
         ...pick(fallback),
-        observation: observation ?? fallback.current,
+        observation: fresher(observation, fallback.current),
         alerts,
       };
     },
@@ -137,3 +141,8 @@ const pick = (f: { sustained: WindPeriod[]; gust: WindPeriod[] }) => ({
   sustained: f.sustained,
   gust: f.gust,
 });
+
+/** The more recent of two measurements; either may be missing. */
+function fresher(a: WindReading | null, b: WindReading): WindReading {
+  return a !== null && a.at >= b.at ? a : b;
+}
