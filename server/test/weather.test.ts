@@ -91,6 +91,62 @@ describe('parseNwsAlerts', () => {
   it('returns no alerts for an empty response', () => {
     expect(parseNwsAlerts(fixture('nws-alerts-active.json'))).toEqual([]);
   });
+
+  it('reads every wind alert with its event and time span', () => {
+    // A nationwide sample recorded a minute later (Boulder had no alert that day).
+    const raw = JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, 'fixtures/weather/20261209T0053Z/nws-alerts-wind-sample.json'),
+        'utf8',
+      ),
+    ) as unknown;
+    const alerts = parseNwsAlerts(raw);
+    expect(alerts).toHaveLength(35);
+    expect(alerts[0]).toEqual({
+      event: 'Wind Advisory',
+      onset: new Date('2026-12-09T12:00:00Z'),
+      ends: new Date('2026-12-10T00:00:00Z'),
+    });
+    expect(new Set(alerts.map((a) => a.event))).toEqual(
+      new Set(['Wind Advisory', 'High Wind Warning', 'High Wind Watch']),
+    );
+  });
+
+  it('ignores alerts that are not about wind, tests, and cancellations', () => {
+    const base = { onset: '2026-12-09T03:00:00-07:00', ends: '2026-12-09T15:00:00-07:00' };
+    const alerts = parseNwsAlerts({
+      features: [
+        {
+          properties: {
+            ...base,
+            event: 'Winter Storm Warning',
+            status: 'Actual',
+            messageType: 'Alert',
+          },
+        },
+        {
+          properties: { ...base, event: 'High Wind Warning', status: 'Test', messageType: 'Alert' },
+        },
+        {
+          properties: {
+            ...base,
+            event: 'High Wind Warning',
+            status: 'Actual',
+            messageType: 'Cancel',
+          },
+        },
+        {
+          properties: {
+            ...base,
+            event: 'High Wind Warning',
+            status: 'Actual',
+            messageType: 'Update',
+          },
+        },
+      ],
+    });
+    expect(alerts.map((a) => a.event)).toEqual(['High Wind Warning']);
+  });
 });
 
 describe('parseOpenMeteo', () => {
