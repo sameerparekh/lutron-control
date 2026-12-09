@@ -122,6 +122,11 @@ export function createController({
   /** The state we last commanded, so the push that confirms it is credited to the server. */
   let expecting: boolean | null = null;
   let hold: Hold | null = null;
+  /**
+   * True while a poll or a command is using the outlet. A connection it opens needs no resync:
+   * the poll reads and decides right after, and a command's confirming push re-decides.
+   */
+  let usingOutlet = false;
   let last: { at: Date; decision: Decision } | null = null;
   const log: LogEntry[] = [];
   // Evaluations run one at a time, so a zone push can't interleave with a poll.
@@ -155,7 +160,8 @@ export function createController({
 
   async function readOutlet() {
     try {
-      noteOutlet(await outlet.read());
+      usingOutlet = true;
+      noteOutlet(await outlet.read().finally(() => (usingOutlet = false)));
       outletError = null;
     } catch (e) {
       outletOn = null;
@@ -186,7 +192,8 @@ export function createController({
       } else {
         try {
           expecting = on;
-          await outlet.set(on);
+          usingOutlet = true;
+          await outlet.set(on).finally(() => (usingOutlet = false));
           noteOutlet(on);
           outletError = null;
           sent = true;
@@ -252,6 +259,7 @@ export function createController({
     },
 
     outletReconnected: () => {
+      if (usingOutlet) return;
       void serial(async () => {
         await readOutlet();
         // Before the first weather attempt (boot), there is nothing to judge yet: the first

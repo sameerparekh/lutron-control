@@ -53,7 +53,7 @@ export class FakeBridge {
   }
 
   /** The port it is listening on. */
-  async port(): Promise<number> {
+  port(): number {
     return (this.server!.address() as AddressInfo).port;
   }
 

@@ -214,7 +214,7 @@ describe('service loop', () => {
   it('reconnects after the bridge drops a live connection, and hears pushes again', async () => {
     const { app } = await start();
     await controller.tick();
-    const port = await bridge.port();
+    const port = bridge.port();
     await bridge.stop();
     await expect.poll(() => logs.some((l) => /reconnecting on next use/.test(l.msg))).toBe(true);
     bridge = new FakeBridge(certs);
@@ -233,7 +233,7 @@ describe('service loop', () => {
     const { app, outlet } = await startWithOutlet();
     net.windScale = 2;
     await controller.tick();
-    const port = await bridge.port();
+    const port = bridge.port();
     await bridge.stop();
     await expect.poll(() => logs.some((l) => /reconnecting on next use/.test(l.msg))).toBe(true);
     // While we were disconnected, the schedule turned the outlet on.

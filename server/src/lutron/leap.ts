@@ -148,8 +148,9 @@ export class LeapConnection extends EventEmitter<LeapConnectionEvents> {
     });
   }
 
+  /** Closes now: pending requests fail and 'close' fires before this returns. */
   close(): void {
-    this.socket.destroy();
+    this.shutdown(new Error('LEAP connection closed'));
   }
 
   private receive(chunk: string) {
