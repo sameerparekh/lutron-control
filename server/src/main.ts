@@ -4,6 +4,7 @@ import { loadConfig } from './config.js';
 import { loadLeapTls } from './lutron/certs.js';
 import { createLeapOutlet, UnknownZoneError } from './lutron/outlet.js';
 import { createController, type Controller } from './service/controller.js';
+import { createFileStateStore } from './service/stateStore.js';
 import { createWeatherClient } from './weather/client.js';
 
 const MINUTE = 60_000;
@@ -45,7 +46,14 @@ async function main(): Promise<void> {
     station: config.observationStation,
     requestTimeoutMs: config.weatherRequestTimeoutMs,
   });
-  const controller = createController({ config, clock: liveClock, weather, outlet, logger });
+  const controller = createController({
+    config,
+    clock: liveClock,
+    weather,
+    outlet,
+    logger,
+    store: createFileStateStore(config.stateDir, logger),
+  });
   ref.controller = controller;
 
   logger.info(

@@ -23,6 +23,8 @@ fi
 git pull --ff-only origin main
 # shellcheck source=scripts/lib/compose-env.sh
 source scripts/lib/compose-env.sh
+# Bind-mounted at /data (compose.yaml); created here so it is owned by the container's user.
+mkdir -p state
 
 if ! docker compose pull lutron-control; then
   echo "Could not pull the image. If the GHCR package is private, make it public" >&2

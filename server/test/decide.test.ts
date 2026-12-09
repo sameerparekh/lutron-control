@@ -13,6 +13,7 @@ const wind = loadConfig({
   LONGITUDE: '-105.2705',
   NWS_OBSERVATION_STATION: 'KBDU',
   NWS_USER_AGENT: 'test',
+  STATE_DIR: '/unused',
 }).wind;
 
 const NOW = new Date('2026-12-09T17:00:00Z');

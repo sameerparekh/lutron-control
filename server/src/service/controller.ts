@@ -14,6 +14,7 @@ import { scheduleWindow } from '../rules/schedule.js';
 import type { WindSnapshot } from '../weather/client.js';
 import { hasWind } from '../weather/nws.js';
 import { maxInWindow } from '../weather/units.js';
+import type { StateStore } from './stateStore.js';
 
 /** The slice of pino the service uses; Fastify's logger satisfies it. */
 export interface Logger {
@@ -100,6 +101,8 @@ export interface ControllerDeps {
   weather: { fetch(): Promise<WindSnapshot> };
   outlet: Outlet;
   logger: Logger;
+  /** Keeps the hold across restarts (service/stateStore.ts). */
+  store: StateStore;
 }
 
 /** Decision log entries kept in memory (lost on restart; docs/plan.md milestone 5). */
@@ -117,6 +120,7 @@ export function createController({
   weather,
   outlet,
   logger,
+  store,
 }: ControllerDeps): Controller {
   let snapshot: WindSnapshot | null = null;
   let weatherError: string | null = null;
@@ -126,7 +130,8 @@ export function createController({
   let lastChange: Status['outlet']['lastChange'] = null;
   /** The state we last commanded, so the push that confirms it is credited to the server. */
   let expecting: boolean | null = null;
-  let hold: Hold | null = null;
+  let hold: Hold | null = store.load().hold;
+  if (hold) logger.info({ hold }, `resuming a hold from ${hold.since.toISOString()}`);
   /**
    * True while a poll or a command is using the outlet. A connection it opens needs no resync:
    * the poll reads and decides right after, and a command's confirming push re-decides.
@@ -206,6 +211,8 @@ export function createController({
       windowOpen: window.open,
       wind: config.wind,
     });
+    if (decision.hold?.since.getTime() !== hold?.since.getTime())
+      store.save({ hold: decision.hold });
     hold = decision.hold;
     let sent = false;
     let error: string | null = null;

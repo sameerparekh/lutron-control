@@ -22,6 +22,8 @@ services:
     user: '${LUTRON_UID:-1000}:${LUTRON_GID:-1000}'
     volumes:
       - '${LUTRON_CERT_DIR:-./certs}:/certs:ro'
+      # STATE_DIR (set in the Dockerfile): the hold survives restarts and auto-updates.
+      - './state:/data'
     healthcheck:
       test:
         [

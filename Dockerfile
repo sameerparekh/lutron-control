@@ -16,6 +16,9 @@ COPY server/package.json server/
 RUN npm ci --workspace server --omit=dev && npm cache clean --force
 COPY --from=build /app/server/dist server/dist
 WORKDIR /app/server
+# The hold survives restarts here (config: STATE_DIR); compose.yaml mounts a host directory.
+ENV STATE_DIR=/data
+RUN mkdir -p /data && chown node:node /data
 USER node
 EXPOSE 8080
 CMD ["node", "dist/main.js"]
