@@ -299,6 +299,32 @@ describe('service loop', () => {
     }
   });
 
+  it('warns, and says so on the status API, when KBDU gives no wind value', async () => {
+    const { app } = await start();
+    net.observationWithoutWind = true;
+    await controller.tick();
+    const s = await status(app);
+    expect(s.weather.measured).toMatchObject({ sustainedMph: null });
+    expect(s.weather.measuredNote).toMatch(/no wind value/);
+    expect(s.weather.measuredNote).toMatch(/deciding on the forecast/);
+    expect(logs.some((l) => l.level === 'warn' && /KBDU.*no wind value/.test(l.msg))).toBe(true);
+  });
+
+  it('notes when the newest measured wind is too old to count', async () => {
+    const { app } = await start();
+    await controller.tick(); // KBDU reported at 00:15Z in this recording
+    clock.advanceMs(80 * MINUTE); // 02:12Z: 117 min old, over the 90-min limit
+    await controller.tick();
+    expect((await status(app)).weather.measuredNote).toMatch(/117 min old.*limit 90/);
+  });
+
+  it('notes a measured wind just past the age limit, exactly when decide ignores it', async () => {
+    const { app } = await start();
+    await controller.tick(); // KBDU reported at 00:15Z in this recording
+    clock.advanceMs((90 - 37 + 0.4) * MINUTE); // 01:45:24Z: 90.4 min after 00:15Z
+    expect((await status(app)).weather.measuredNote).toMatch(/limit 90/);
+  });
+
   it('serves the status page with the dry-run banner', async () => {
     const { app } = await start({ DRY_RUN: 'true' });
     await controller.tick();

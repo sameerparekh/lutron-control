@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import type { Fetch } from '../../src/weather/client.js';
 
 const DIR = join(import.meta.dirname, '../fixtures/weather/20261209T0052Z');
+/** Recent KBDU reports recorded at 02:14Z; one (23:55Z) has no wind value. */
+const RECENT = join(import.meta.dirname, '../fixtures/weather/20261209T0214Z/nws-kbdu-recent.json');
 const WIND_SAMPLE = join(
   import.meta.dirname,
   '../fixtures/weather/20261209T0053Z/nws-alerts-wind-sample.json',
@@ -26,6 +28,8 @@ export class WeatherNetwork {
   windScale = 1;
   windAlerts = false;
   down = false;
+  /** Serve a real KBDU report whose wind had not passed QC yet, and no recent list. */
+  observationWithoutWind = false;
   readonly requests: string[] = [];
 
   readonly fetch: Fetch = async (url) => {
@@ -46,6 +50,13 @@ export class WeatherNetwork {
           ? JSON.parse(readFileSync(WIND_SAMPLE, 'utf8'))
           : read('nws-alerts-active.json'),
       );
+    }
+    if (this.observationWithoutWind && /\/observations/.test(url)) {
+      if (!/\/latest/.test(url)) return new Response('unavailable', { status: 503 });
+      const recent = JSON.parse(readFileSync(RECENT, 'utf8')) as {
+        features: { properties: { windSpeed: { value: number | null } } }[];
+      };
+      return json(recent.features.find((f) => f.properties.windSpeed.value === null));
     }
     if (/\/observations\/latest/.test(url)) {
       const o = read('nws-kbdu-latest.json');

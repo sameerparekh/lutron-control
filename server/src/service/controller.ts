@@ -3,6 +3,7 @@ import type { Config, WindConfig } from '../config.js';
 import type { Outlet } from '../lutron/outlet.js';
 import {
   decide,
+  measuredFresh,
   gustOver,
   sustainedOver,
   type Assessment,
@@ -11,6 +12,7 @@ import {
 } from '../rules/decide.js';
 import { scheduleWindow } from '../rules/schedule.js';
 import type { WindSnapshot } from '../weather/client.js';
+import { hasWind } from '../weather/nws.js';
 import { maxInWindow } from '../weather/units.js';
 
 /** The slice of pino the service uses; Fastify's logger satisfies it. */
@@ -65,6 +67,8 @@ export interface Status {
     lastAttemptAt: string | null;
     error: string | null;
     measured: { at: string; sustainedMph: number | null; gustMph: number | null } | null;
+    /** Why there is no measured wind to judge, if there isn't; null when there is. */
+    measuredNote: string | null;
     alerts: { event: string; onset: string; ends: string }[] | null;
   };
   /** Hourly maxima for the next FORECAST_HOURS hours, from the current hour. */
@@ -102,7 +106,8 @@ export interface ControllerDeps {
 export const LOG_SIZE = 200;
 /** Hours of forecast the status shows. Display only; decide() uses WIND_LOOKAHEAD_MINUTES. */
 export const FORECAST_HOURS = 12;
-const HOUR = 3_600_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const iso = (d: Date) => d.toISOString();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -147,11 +152,31 @@ export function createController({
     outletOn = on;
   }
 
+  /** Why the station gives no measured wind right now, or null. Decisions then use the forecast. */
+  function measuredNote(s: WindSnapshot | null): string | null {
+    if (s === null) return null;
+    const station = config.observationStation;
+    if (s.measured === null) return `${station}: no report could be read; deciding on the forecast`;
+    if (!hasWind(s.measured)) {
+      return `${station}: the latest reports have no wind value; deciding on the forecast`;
+    }
+    const now = clock.now();
+    if (!measuredFresh(s.measured, now, config.wind)) {
+      const age = Math.round((now.getTime() - s.measured.at.getTime()) / MINUTE);
+      const limit = config.wind.measuredMaxAgeMinutes;
+      return `${station}: newest wind report is ${age} min old (limit ${limit}); deciding on the forecast`;
+    }
+    return null;
+  }
+
   async function refreshWeather() {
     lastAttemptAt = clock.now();
     try {
+      const previousNote = measuredNote(snapshot);
       snapshot = await weather.fetch();
       weatherError = null;
+      const note = measuredNote(snapshot);
+      if (note !== null && note !== previousNote) logger.warn({}, note);
     } catch (e) {
       weatherError = message(e);
       logger.warn({ err: e }, `weather fetch failed: ${weatherError}`);
@@ -310,6 +335,7 @@ export function createController({
                 gustMph: snapshot.measured.gustMph,
               }
             : null,
+          measuredNote: measuredNote(snapshot),
           alerts:
             snapshot?.alerts?.map((a) => ({
               event: a.event,

@@ -223,3 +223,18 @@ describe('decide: turning back on', () => {
     expect(d.hold).toBeNull();
   });
 });
+
+describe('measuredFresh', () => {
+  it('counts a reading exactly at the age limit and not one a moment past it', async () => {
+    const { measuredFresh } = await import('../src/rules/decide.js');
+    const now = new Date('2026-12-09T02:00:00Z');
+    const at = (minAgo: number) => ({
+      at: new Date(now.getTime() - minAgo * 60_000),
+      sustainedMph: 5,
+      gustMph: null,
+    });
+    const c = { measuredMaxAgeMinutes: 90 };
+    expect(measuredFresh(at(90), now, c)).toBe(true);
+    expect(measuredFresh(at(90.4), now, c)).toBe(false);
+  });
+});
