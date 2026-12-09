@@ -27,10 +27,6 @@ defaults:
 env:
   TF_IN_AUTOMATION: 'true'
   TF_INPUT: 'false'
-  TF_CLOUD_ORGANIZATION: ${{ vars.TF_CLOUD_ORGANIZATION }}
-  TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-  TF_VAR_allowed_emails: ${{ vars.ACCESS_ALLOWED_EMAILS }}
-  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
 jobs:
   validate:
@@ -48,6 +44,13 @@ jobs:
     # Fork PRs get no secrets; they stop at validate.
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     needs: validate
+    env:
+      # Only plan and apply get these: an empty TF_VAR_* (e.g. a variable not set yet) is a parse
+      # error, so validate runs without them.
+      TF_CLOUD_ORGANIZATION: ${{ vars.TF_CLOUD_ORGANIZATION }}
+      TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      TF_VAR_allowed_emails: ${{ vars.ACCESS_ALLOWED_EMAILS }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -77,6 +80,13 @@ jobs:
     name: Terraform apply
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: validate
+    env:
+      # Only plan and apply get these: an empty TF_VAR_* (e.g. a variable not set yet) is a parse
+      # error, so validate runs without them.
+      TF_CLOUD_ORGANIZATION: ${{ vars.TF_CLOUD_ORGANIZATION }}
+      TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      TF_VAR_allowed_emails: ${{ vars.ACCESS_ALLOWED_EMAILS }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
