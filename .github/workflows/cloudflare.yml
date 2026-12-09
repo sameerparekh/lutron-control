@@ -1,0 +1,91 @@
+name: Cloudflare infra
+
+# Terraform in infra/cloudflare: the lutron-control tunnel, its DNS record and the Access app.
+# Plan on PRs, apply on merge to main. State is in HCP Terraform (workspace
+# lutron-control-cloudflare, execution mode Local); Terraform runs here with a scoped Cloudflare
+# API token. Setup and token permissions: infra/cloudflare/README.md.
+on:
+  pull_request:
+    paths: ['infra/cloudflare/**', '.github/workflows/cloudflare.yml']
+  push:
+    branches: [main]
+    paths: ['infra/cloudflare/**', '.github/workflows/cloudflare.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two Terraform jobs against the same state at once, and never cancel an apply mid-way.
+concurrency:
+  group: cloudflare-terraform
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: infra/cloudflare
+
+env:
+  TF_IN_AUTOMATION: 'true'
+  TF_INPUT: 'false'
+  TF_CLOUD_ORGANIZATION: ${{ vars.TF_CLOUD_ORGANIZATION }}
+  TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+  TF_VAR_allowed_emails: ${{ vars.ACCESS_ALLOWED_EMAILS }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+jobs:
+  validate:
+    name: Terraform fmt & validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -recursive -check -diff
+      - run: terraform init -backend=false
+      - run: terraform validate
+
+  plan:
+    name: Terraform plan
+    # Fork PRs get no secrets; they stop at validate.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Required secrets and variables are set
+        run: ../../.github/scripts/check-cloudflare-ci-config.sh
+        env:
+          TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
+      - run: terraform init
+      - name: terraform plan
+        run: |
+          set -o pipefail
+          terraform plan -lock-timeout=5m -no-color | tee plan.txt
+      - name: Plan summary
+        if: always()
+        run: |
+          {
+            echo '### Terraform plan (infra/cloudflare)'
+            echo '```'
+            if [ -f plan.txt ]; then cat plan.txt; else echo 'plan did not run'; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  apply:
+    name: Terraform apply
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Required secrets and variables are set
+        run: ../../.github/scripts/check-cloudflare-ci-config.sh
+        env:
+          TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
+      - run: terraform init
+      - run: terraform apply -auto-approve -lock-timeout=5m -no-color

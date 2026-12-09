@@ -18,6 +18,7 @@ A small server on the home LAN that acts as a local client of a **Lutron Caséta
 | `server/` | Node 22, Fastify 5, zod. `src/app.ts` builds the app from injected deps (`config`, `clock`). |
 | `server/src/config.ts` | Every env var, threshold and interval, validated at boot. |
 | `server/src/weather/`, `rules/`, `lutron/`, `service/`, `web/` | Weather client, `decide` + schedule, LEAP client + outlet, the poll loop (`controller.ts`), the status page. |
+| `infra/cloudflare/` | Terraform for the Cloudflare Tunnel, public hostname and Access app; cloudflared setup for the host. |
 | `docs/process/` | One short file per rule below. |
 
 ## Running
@@ -49,4 +50,4 @@ npm run lint && npm run typecheck && npm run format:check
 
 ## CI
 
-`.github/workflows/ci.yml` runs format, lint, the TODO check, shellcheck, typecheck and tests. An aggregator job named **`CI`** is the single required check.
+`.github/workflows/ci.yml` runs format, lint, the TODO check, shellcheck, typecheck and tests. An aggregator job named **`CI`** is the single required check. `.github/workflows/cloudflare.yml` runs Terraform plan on PRs and apply on merge for `infra/cloudflare/` (path-filtered, not required).
