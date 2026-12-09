@@ -7,8 +7,14 @@ const WIND_SAMPLE = join(
   import.meta.dirname,
   '../fixtures/weather/20261209T0053Z/nws-alerts-wind-sample.json',
 );
-const read = (name: string) =>
-  JSON.parse(readFileSync(join(DIR, name), 'utf8')) as Record<string, any>;
+/** Just enough of the NWS JSON shape to scale wind values; the rest passes through untouched. */
+interface NwsJson {
+  properties: Record<
+    'windGust' | 'windSpeed',
+    { value: number | null; values: { value: number | null }[] }
+  >;
+}
+const read = (name: string) => JSON.parse(readFileSync(join(DIR, name), 'utf8')) as NwsJson;
 
 /**
  * Fake weather network serving the responses recorded at 2026-12-09T00:52Z. `windScale`
@@ -29,7 +35,7 @@ export class WeatherNetwork {
     if (/\/points\//.test(url)) return json(read('nws-points.json'));
     if (/\/gridpoints\//.test(url)) {
       const g = read('nws-gridpoints.json');
-      for (const k of ['windGust', 'windSpeed']) {
+      for (const k of ['windGust', 'windSpeed'] as const) {
         for (const v of g.properties[k].values) if (v.value !== null) v.value *= this.windScale;
       }
       return json(g);
@@ -43,7 +49,7 @@ export class WeatherNetwork {
     }
     if (/\/observations\/latest/.test(url)) {
       const o = read('nws-kbdu-latest.json');
-      for (const k of ['windSpeed', 'windGust']) {
+      for (const k of ['windSpeed', 'windGust'] as const) {
         if (o.properties[k].value !== null) o.properties[k].value *= this.windScale;
       }
       return json(o);

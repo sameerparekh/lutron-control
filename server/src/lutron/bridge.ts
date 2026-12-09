@@ -52,13 +52,20 @@ export async function listZones(conn: LeapConnection): Promise<Zone[]> {
   return zones;
 }
 
+/** The configured zone name is not on the bridge: a config error, so boot fails on it. */
+export class UnknownZoneError extends Error {
+  override name = 'UnknownZoneError';
+}
+
 /** Finds the configured zone (config: LUTRON_ZONE_NAME); the error lists every zone there is. */
 export function findZone(zones: Zone[], name: string): Zone {
   const wanted = normalise(name);
   const found = zones.find((z) => normalise(z.name) === wanted);
   if (found) return found;
   const names = zones.map((z) => `  - ${z.name} (${z.deviceType})`).join('\n');
-  throw new Error(`No Lutron zone named "${name.trim()}". Zones on this bridge:\n${names}`);
+  throw new UnknownZoneError(
+    `No Lutron zone named "${name.trim()}". Zones on this bridge:\n${names}`,
+  );
 }
 
 export async function readZoneOn(conn: LeapConnection, id: string): Promise<boolean> {

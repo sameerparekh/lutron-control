@@ -178,7 +178,8 @@ export class LeapConnection extends EventEmitter<LeapConnectionEvents> {
 
   /** Runs every 'unsolicited' listener, each isolated, so a throw never escapes the data handler. */
   private emitSafely(msg: LeapMessage) {
-    for (const listener of this.listeners('unsolicited')) {
+    // rawListeners keeps once() wrappers, so a one-shot listener is removed after it runs.
+    for (const listener of this.rawListeners('unsolicited') as ((m: LeapMessage) => void)[]) {
       try {
         listener(msg);
       } catch (err) {

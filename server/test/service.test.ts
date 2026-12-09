@@ -133,7 +133,8 @@ describe('service loop', () => {
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(100);
     const s = await status(app);
-    expect(s.decision).toMatchObject({ assessment: 'calm', command: 'on', hold: null });
+    // The latest evaluation may be the one the bridge's confirming push triggered (no command).
+    expect(s.decision).toMatchObject({ assessment: 'calm', hold: null });
     expect(s.log.map((e) => e.command)).toEqual(['on', null, 'off']);
   });
 
