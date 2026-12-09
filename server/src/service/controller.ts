@@ -11,6 +11,7 @@ import {
 } from '../rules/decide.js';
 import { scheduleWindow } from '../rules/schedule.js';
 import type { WindSnapshot } from '../weather/client.js';
+import { hasWind } from '../weather/nws.js';
 import { maxInWindow } from '../weather/units.js';
 
 /** The slice of pino the service uses; Fastify's logger satisfies it. */
@@ -154,8 +155,13 @@ export function createController({
     if (s === null) return null;
     const station = config.observationStation;
     if (s.measured === null) return `${station}: no report could be read; deciding on the forecast`;
-    if (s.measured.sustainedMph === null) {
-      return `${station}: no wind value in recent reports; deciding on the forecast`;
+    if (!hasWind(s.measured)) {
+      return `${station}: the latest reports have no wind value; deciding on the forecast`;
+    }
+    const age = Math.round((clock.now().getTime() - s.measured.at.getTime()) / 60_000);
+    const limit = config.wind.measuredMaxAgeMinutes;
+    if (age > limit) {
+      return `${station}: newest wind report is ${age} min old (limit ${limit}); deciding on the forecast`;
     }
     return null;
   }

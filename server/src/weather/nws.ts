@@ -64,11 +64,21 @@ const Observations = z.object({ features: z.array(z.unknown()) });
  * (KBDU at 2026-12-09T02:08Z; recorded list in fixtures/weather/20261209T0214Z).
  */
 export function parseNwsRecentObservations(raw: unknown): WindReading | null {
-  const readings = Observations.parse(raw).features.map(parseNwsObservation);
-  const withWind = readings.filter((r) => r.sustainedMph !== null);
+  // One malformed report is skipped, not allowed to discard the rest.
+  const readings = Observations.parse(raw).features.flatMap((f) => {
+    try {
+      return [parseNwsObservation(f)];
+    } catch {
+      return [];
+    }
+  });
+  const withWind = readings.filter(hasWind);
   withWind.sort((a, b) => b.at.getTime() - a.at.getTime());
   return withWind[0] ?? null;
 }
+
+/** A report counts as measured wind if either value is present, so a gust is never dropped. */
+export const hasWind = (r: WindReading): boolean => r.sustainedMph !== null || r.gustMph !== null;
 
 /** `stations/{id}/observations/latest` response → measured wind. */
 export function parseNwsObservation(raw: unknown): WindReading {

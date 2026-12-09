@@ -5,6 +5,7 @@ import {
   parseNwsGrid,
   parseNwsObservation,
   parseNwsRecentObservations,
+  hasWind,
   type WindAlert,
 } from './nws.js';
 import { parseOpenMeteo } from './openMeteo.js';
@@ -49,6 +50,12 @@ export interface WeatherClientDeps {
 }
 
 const NWS = 'https://api.weather.gov';
+/**
+ * Reports to look back through when the latest has no wind value. KBDU reports every 20 min, so
+ * 12 cover about 4 h (fixtures/weather/20261209T0214Z/nws-kbdu-recent.json): comfortably more
+ * than WIND_MEASURED_MAX_AGE_MINUTES (90), past which decide() ignores a reading anyway.
+ */
+const RECENT_OBSERVATIONS = 12;
 
 /**
  * How long the /points lookup is reused. NWS: "the office and gridX/gridY values can
@@ -114,9 +121,9 @@ export function createWeatherClient({
     const latest = parseNwsObservation(
       await getJson(`${NWS}/stations/${station}/observations/latest`, true),
     );
-    if (latest.sustainedMph !== null) return latest;
+    if (hasWind(latest)) return latest;
     const recent = await orNull(
-      getJson(`${NWS}/stations/${station}/observations?limit=12`, true).then(
+      getJson(`${NWS}/stations/${station}/observations?limit=${RECENT_OBSERVATIONS}`, true).then(
         parseNwsRecentObservations,
       ),
     );
