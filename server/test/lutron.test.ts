@@ -1,0 +1,181 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { LeapConnection } from '../src/lutron/leap.js';
+import { findZone, listZones, onZoneStatus, readZoneOn, setZoneOn } from '../src/lutron/bridge.js';
+import { makeTestCerts, type TestCerts } from './helpers/certs.js';
+import { FakeBridge } from './helpers/fakeBridge.js';
+
+let certs: TestCerts;
+let bridge: FakeBridge;
+let port: number;
+let conn: LeapConnection | undefined;
+
+const tls = () => ({ ca: certs.ca, cert: certs.clientCert, key: certs.clientKey });
+
+/** Injected timeouts: tests abort them by hand instead of waiting on a real timer. */
+function manualTimeouts() {
+  const pending: { ms: number; controller: AbortController }[] = [];
+  return {
+    pending,
+    timeoutSignal: (ms: number) => {
+      const controller = new AbortController();
+      pending.push({ ms, controller });
+      return controller.signal;
+    },
+  };
+}
+
+beforeAll(() => {
+  certs = makeTestCerts();
+});
+
+beforeEach(async () => {
+  bridge = new FakeBridge(certs);
+  port = await bridge.start();
+});
+
+afterEach(async () => {
+  conn?.close();
+  conn = undefined;
+  await bridge.stop();
+});
+
+afterAll(() => undefined);
+
+async function connect(timeouts = manualTimeouts()) {
+  conn = await LeapConnection.connect('127.0.0.1', port, tls(), {
+    requestTimeoutMs: 15_000,
+    timeoutSignal: timeouts.timeoutSignal,
+  });
+  return conn;
+}
+
+describe('LEAP client against a fake Caséta bridge', () => {
+  it('lists zones with their full names, skipping devices that have none', async () => {
+    const zones = await listZones(await connect());
+    expect(zones).toContainEqual({ id: '1', name: 'Hallway / Lights', deviceType: 'WallDimmer' });
+    expect(zones).toContainEqual({
+      id: '2',
+      name: 'Hallway / Fan',
+      deviceType: 'CasetaFanSpeedController',
+    });
+    expect(zones.map((z) => z.name)).not.toContain('Smart Bridge');
+    expect(zones.map((z) => z.name)).not.toContain('Master Bedroom / Pico');
+  });
+
+  it('finds a zone by name, ignoring case and spacing around the slash', async () => {
+    const zones = await listZones(await connect());
+    expect(findZone(zones, 'hallway/LIGHTS').id).toBe('1');
+    expect(findZone(zones, '  Hallway  /  Fan ').id).toBe('2');
+  });
+
+  it('names every available zone when the configured one does not exist', async () => {
+    const zones = await listZones(await connect());
+    expect(() => findZone(zones, 'Garage / Outdoor')).toThrow(
+      /Garage \/ Outdoor.*Hallway \/ Lights.*Hallway \/ Fan/s,
+    );
+  });
+
+  it('reads whether a zone is on', async () => {
+    const c = await connect();
+    expect(await readZoneOn(c, '1')).toBe(false);
+    bridge.levels.set('1', 100);
+    expect(await readZoneOn(c, '1')).toBe(true);
+  });
+
+  it('turns a zone off with GoToLevel 0 and on with GoToLevel 100', async () => {
+    const c = await connect();
+    bridge.levels.set('1', 100);
+    await setZoneOn(c, '1', false);
+    expect(bridge.levels.get('1')).toBe(0);
+    const sent = bridge.requests.at(-1)!;
+    expect(sent.CommuniqueType).toBe('CreateRequest');
+    expect(sent.Header.Url).toBe('/zone/1/commandprocessor');
+    expect(sent.Body).toEqual({
+      Command: { CommandType: 'GoToLevel', Parameter: [{ Type: 'Level', Value: 0 }] },
+    });
+    await setZoneOn(c, '1', true);
+    expect(bridge.levels.get('1')).toBe(100);
+  });
+
+  it('reports a change made outside the server, such as the Lutron schedule', async () => {
+    const c = await connect();
+    await readZoneOn(c, '1'); // make sure the session is up before the push
+    const seen: [string, boolean][] = [];
+    const got = new Promise<void>((resolve) =>
+      onZoneStatus(c, (zone, on) => {
+        seen.push([zone, on]);
+        resolve();
+      }),
+    );
+    bridge.setLevelExternally('1', 100);
+    await got;
+    expect(seen).toEqual([['1', true]]);
+  });
+
+  it('rejects a request the bridge answers with an exception', async () => {
+    const c = await connect();
+    await expect(readZoneOn(c, '99')).rejects.toThrow(/404/);
+  });
+
+  it('rejects a request the bridge never answers once the timeout fires', async () => {
+    const timeouts = manualTimeouts();
+    const c = await connect(timeouts);
+    bridge.silent.add('/zone/1/status');
+    const read = readZoneOn(c, '1');
+    await expect.poll(() => timeouts.pending.length).toBeGreaterThan(0);
+    const last = timeouts.pending.at(-1)!;
+    expect(last.ms).toBe(15_000);
+    last.controller.abort();
+    await expect(read).rejects.toThrow(/timed out/);
+  });
+
+  it('refuses a bridge whose certificate was not signed by the paired CA', async () => {
+    const strangerBridge = new FakeBridge({
+      ...certs,
+      serverCert: certs.strangerCert,
+      serverKey: certs.strangerKey,
+    });
+    const strangerPort = await strangerBridge.start();
+    try {
+      await expect(
+        LeapConnection.connect('127.0.0.1', strangerPort, tls(), {
+          requestTimeoutMs: 15_000,
+          timeoutSignal: manualTimeouts().timeoutSignal,
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await strangerBridge.stop();
+    }
+  });
+
+  it('is refused by the bridge with a client certificate it did not issue', async () => {
+    const attempt = (async () => {
+      const c = await LeapConnection.connect(
+        '127.0.0.1',
+        port,
+        { ca: certs.ca, cert: certs.strangerCert, key: certs.strangerKey },
+        { requestTimeoutMs: 15_000, timeoutSignal: manualTimeouts().timeoutSignal },
+      );
+      try {
+        // TLS 1.3 reports a refused client certificate after the handshake, on first use.
+        await readZoneOn(c, '1');
+      } finally {
+        c.close();
+      }
+    })();
+    await expect(attempt).rejects.toThrow();
+  });
+
+  it('fails pending requests when the bridge drops the connection', async () => {
+    const c = await connect();
+    bridge.silent.add('/zone/1/status');
+    const read = readZoneOn(c, '1');
+    await expect.poll(() => bridge.requests.length).toBeGreaterThan(0);
+    const closed = new Promise<void>((r) => c.once('close', () => r()));
+    await bridge.stop();
+    await expect(read).rejects.toThrow(/closed/);
+    await closed;
+    bridge = new FakeBridge(certs);
+    port = await bridge.start();
+  });
+});

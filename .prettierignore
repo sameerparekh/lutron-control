@@ -5,3 +5,5 @@ package-lock.json
 *.md
 # Recorded API responses are kept byte-for-byte as served.
 server/test/fixtures/weather
+# Fixtures are kept byte-for-byte as recorded.
+server/test/fixtures/lutron
