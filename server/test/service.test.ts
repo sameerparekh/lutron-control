@@ -161,6 +161,75 @@ describe('service loop', () => {
     expect(s.log.map((e) => e.command)).toEqual(['on', null, 'off']);
   });
 
+  it('never turns back on while the schedule cannot be read from the bridge', async () => {
+    bridge.reads.set('/timeclock', null);
+    const { app } = await start();
+    net.windScale = 2;
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    net.windScale = 0.5;
+    clock.advanceMs(90 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    const s = await status(app);
+    expect(s.schedule.open).toBe(false);
+    expect(s.schedule.error).toMatch(/404/);
+    expect(logs.some((l) => l.level === 'warn' && /schedule/.test(l.msg))).toBe(true);
+  });
+
+  it('keeps a resumed hold while the schedule cannot be read yet, and restores once it can', async () => {
+    const first = await start();
+    net.windScale = 2;
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    closeOutlet();
+    // Restart while the bridge's schedule can't be read.
+    bridge.reads.set('/timeclock', null);
+    net.windScale = 0.5;
+    clock.advanceMs(90 * MINUTE);
+    const { app } = await start({}, first.config.lutron.bridgePort);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    expect((await status(app)).decision?.hold).not.toBeNull();
+    bridge.reads.delete('/timeclock');
+    clock.advanceMs(5 * MINUTE);
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(100);
+  });
+
+  it('retries a failed first schedule read on the next poll, not an hour later', async () => {
+    bridge.reads.set('/timeclock', null);
+    const { app } = await start();
+    await controller.tick();
+    expect((await status(app)).schedule.error).toMatch(/404/);
+    bridge.reads.delete('/timeclock');
+    clock.advanceMs(5 * MINUTE);
+    await controller.tick();
+    expect((await status(app)).schedule).toMatchObject({ open: true, error: null });
+  });
+
+  it('shows the schedule events it read on the status page', async () => {
+    const { app } = await start();
+    await controller.tick();
+    const res = await app.inject({ method: 'GET', url: '/' });
+    expect(res.body).toContain('s.schedule.events');
+  });
+
+  it('keeps the last schedule it read when a later read fails, and re-reads it hourly', async () => {
+    const { app } = await start();
+    await controller.tick();
+    const reads = () => bridge.requests.filter((r) => r.Header.Url === '/timeclock').length;
+    expect(reads()).toBe(1);
+    bridge.reads.set('/timeclock', null);
+    clock.advanceMs(61 * MINUTE);
+    await controller.tick();
+    expect(reads()).toBe(2);
+    const s = await status(app);
+    expect(s.schedule).toMatchObject({ open: true });
+    expect(s.schedule.error).toMatch(/404/);
+    expect(s.schedule.events).toHaveLength(2);
+  });
+
   it('turns the outlet straight back off when the schedule turns it on in wind', async () => {
     const { app } = await start();
     net.windScale = 2;
@@ -404,8 +473,10 @@ describe('service loop', () => {
     const { app } = await start();
     await controller.tick();
     const s = await status(app);
-    expect(s.schedule.open).toBe(true);
+    // Read from the (fake) bridge's recorded program: on 1 h before sunrise, off 22:00.
+    expect(s.schedule).toMatchObject({ open: true, error: null });
     expect(s.schedule.closesAt).toBe('2026-12-09T05:00:00.000Z'); // 22:00 MST
+    expect(s.schedule.events.map((e) => e.name)).toEqual(['Inflaties Wake Up', 'Inflaties Sleep']);
     expect(s.thresholds).toMatchObject({ offGustMph: 20, onGustMph: 15 });
     expect(s.forecast.length).toBe(12);
     expect(s.forecast[0]).toMatchObject({ start: '2026-12-09T00:00:00.000Z' });

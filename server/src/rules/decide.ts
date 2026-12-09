@@ -14,8 +14,8 @@ export interface DecideInput {
   /** The outlet's state as the bridge last reported it; null if unknown. */
   outletOn: boolean | null;
   hold: Hold | null;
-  /** Whether now is inside the Lutron schedule's on-window. */
-  windowOpen: boolean;
+  /** Whether now is inside the Lutron schedule's on-window; null while the schedule is unknown. */
+  windowOpen: boolean | null;
   /** When the current schedule window opened; null when closed. A hold from before it is stale. */
   windowOpenedAt: Date | null;
   wind: WindConfig;
@@ -172,6 +172,10 @@ export function decide({
   }
   if (outletOn === true) return out(null, null); // on and not windy: nothing to hold
   if (hold === null) return out(null, null);
+  if (windowOpen === null) {
+    // Not read from the bridge yet: keep the hold (it may be from before a restart), don't restore.
+    return out(null, hold, ['Lutron schedule unknown; not turning back on']);
+  }
   if (!windowOpen) return out(null, null, ['outside the schedule window; hold released']);
   if (windowOpenedAt !== null && hold.since < windowOpenedAt) {
     // The window that would have released it closed while the server was away; whatever has

@@ -1,0 +1,56 @@
+{
+  "Header": {
+    "StatusCode": "200 OK",
+    "Url": "/timeclock/1/timeclockevent",
+    "MessageBodyType": "MultipleTimeclockEventDefinition"
+  },
+  "CommuniqueType": "ReadResponse",
+  "Body": {
+    "TimeclockEvents": [
+      {
+        "href": "/timeclockevent/16",
+        "Parent": {
+          "href": "/timeclock/1"
+        },
+        "ProgrammingModel": {
+          "href": "/programmingmodel/136"
+        },
+        "Name": "Inflaties Wake Up",
+        "ScheduleType": "DayOfWeek",
+        "Sunday": true,
+        "Monday": true,
+        "Tuesday": true,
+        "Wednesday": true,
+        "Thursday": true,
+        "Friday": true,
+        "Saturday": true,
+        "TimeclockEventType": "Astronomic",
+        "AstronomicEventType": "Sunrise",
+        "AstronomicTimeOffset": "-1:00:00"
+      },
+      {
+        "href": "/timeclockevent/17",
+        "Parent": {
+          "href": "/timeclock/1"
+        },
+        "ProgrammingModel": {
+          "href": "/programmingmodel/137"
+        },
+        "Name": "Inflaties Sleep",
+        "ScheduleType": "DayOfWeek",
+        "Sunday": true,
+        "Monday": true,
+        "Tuesday": true,
+        "Wednesday": true,
+        "Thursday": true,
+        "Friday": true,
+        "Saturday": true,
+        "TimeclockEventType": "FixedTime",
+        "TimeOfDay": {
+          "Hour": 22,
+          "Minute": 0
+        }
+      }
+    ]
+  }
+}
