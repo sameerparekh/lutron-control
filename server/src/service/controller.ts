@@ -23,7 +23,8 @@ export interface Logger {
   error(obj: object, msg: string): void;
 }
 
-export type Trigger = 'poll' | 'outlet-change' | 'reconnect' | 'boot';
+export const TRIGGERS = ['poll', 'outlet-change', 'reconnect', 'boot'] as const;
+export type Trigger = (typeof TRIGGERS)[number];
 
 export interface LogEntry {
   at: string;
@@ -178,13 +179,15 @@ export function createController({
     log.length = Math.min(log.length, LOG_SIZE);
     store.saveLog(log);
   };
-  /** The outlet's state when the previous process last saw it; checked once, at the first read. */
-  let lastSeenBeforeBoot: boolean | null = saved.outletOn;
-  const saveState = () => store.save({ hold, serverOnDone, outletOn });
+  /** The outlet's state when last read, by this process or (until its first read) the previous one. */
+  let lastSeen: boolean | null = saved.outletOn;
+  let readSinceBoot = false;
+  const saveState = () => store.save({ hold, serverOnDone, outletOn: lastSeen });
   /** Records a change to the outlet that this server did not make, in the log and the logs. */
   const noteOutside = (on: boolean, trigger: Trigger, why: string) => {
     const reason = `outlet turned ${on ? 'on' : 'off'} ${why}`;
-    logger.warn({}, reason);
+    // Info, not warn: the Lutron schedule's own on/off events are outside changes every day.
+    logger.info({}, reason);
     const d = last?.decision;
     addLog({
       at: iso(clock.now()),
@@ -209,26 +212,27 @@ export function createController({
   };
 
   function noteOutlet(on: boolean, trigger: Trigger) {
-    // The first reading after boot is not a change anyone made while we watched; compare it with
-    // what the previous process last saw instead.
-    if (outletOn === null && lastSeenBeforeBoot !== null) {
-      if (on !== lastSeenBeforeBoot) {
-        noteOutside(
-          on,
-          'boot',
-          `while this server was not running (last seen ${lastSeenBeforeBoot ? 'on' : 'off'})`,
-        );
-      }
-    } else if (outletOn !== null && on !== outletOn) {
+    const first = !readSinceBoot;
+    readSinceBoot = true;
+    // Compared with the last state ever seen, not just the last reading: a change made while the
+    // server was down, or while the bridge was unreachable, is still caught.
+    if (lastSeen !== null && on !== lastSeen) {
       const by = expecting === on ? 'server' : 'other';
-      lastChange = { on, at: iso(clock.now()), by };
-      if (by === 'other') noteOutside(on, trigger, 'by something other than this server');
+      if (!first) lastChange = { on, at: iso(clock.now()), by };
+      if (by === 'other') {
+        const was = lastSeen ? 'on' : 'off';
+        if (first) noteOutside(on, 'boot', `while this server was not running (last seen ${was})`);
+        else if (outletOn === null) {
+          noteOutside(on, trigger, `while the bridge was unreachable (last seen ${was})`);
+        } else noteOutside(on, trigger, 'by something other than this server');
+      }
     }
-    lastSeenBeforeBoot = null;
     if (expecting === on) expecting = null;
-    const changed = on !== outletOn;
     outletOn = on;
-    if (changed) saveState();
+    if (on !== lastSeen) {
+      lastSeen = on;
+      saveState();
+    }
   }
 
   /** Why the station gives no measured wind right now, or null. Decisions then use the forecast. */
@@ -354,8 +358,6 @@ export function createController({
       serverOnDone = decision.serverOnDone;
       saveState();
     }
-    hold = decision.hold;
-    serverOnDone = decision.serverOnDone;
     let sent = false;
     let error: string | null = null;
     if (decision.command !== null) {

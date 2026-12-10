@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { LogEntry, Logger } from './controller.js';
+import { ASSESSMENTS } from '../rules/decide.js';
+import { TRIGGERS, type LogEntry, type Logger } from './controller.js';
 
 /** What the controller keeps across restarts. */
 export interface PersistedState {
@@ -30,8 +31,8 @@ const mphOrNull = z.number().nullable();
 const SavedLog = z.array(
   z.object({
     at: z.string().datetime(),
-    trigger: z.enum(['poll', 'outlet-change', 'reconnect', 'boot']),
-    assessment: z.enum(['windy', 'calm', 'between']).nullable(),
+    trigger: z.enum(TRIGGERS),
+    assessment: z.enum(ASSESSMENTS).nullable(),
     command: z.enum(['off', 'on']).nullable(),
     sent: z.boolean(),
     error: z.string().nullable(),
@@ -62,7 +63,9 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
  */
 export function createFileStateStore(dir: string, logger: Logger): StateStore {
   const path = join(dir, FILE);
-  let lastError: string | null = null;
+  /** Separate slots, so a working write never clears the other file's error. */
+  let stateError: string | null = null;
+  let logError: string | null = null;
 
   const write = (name: string, body: string) => {
     mkdirSync(dir, { recursive: true });
@@ -70,8 +73,8 @@ export function createFileStateStore(dir: string, logger: Logger): StateStore {
     renameSync(join(dir, `${name}.tmp`), join(dir, name));
   };
   const fail = (e: unknown, what: string) => {
-    lastError = `cannot save state in ${dir}: ${message(e)}`;
-    logger.error({ err: e }, `${what}: ${lastError}; holds will not survive a restart`);
+    stateError = `cannot save state in ${dir}: ${message(e)}`;
+    logger.error({ err: e }, `${what}: ${stateError}; holds will not survive a restart`);
   };
 
   try {
@@ -115,7 +118,7 @@ export function createFileStateStore(dir: string, logger: Logger): StateStore {
             outletOn: state.outletOn,
           }) + '\n',
         );
-        lastError = null;
+        stateError = null;
       } catch (e) {
         fail(e, 'saving state failed');
       }
@@ -133,10 +136,12 @@ export function createFileStateStore(dir: string, logger: Logger): StateStore {
     saveLog(entries) {
       try {
         write(LOG_FILE, JSON.stringify(entries) + '\n');
+        logError = null;
       } catch (e) {
-        fail(e, 'saving the decision log failed');
+        logError = `cannot save the decision log in ${dir}: ${message(e)}`;
+        logger.error({ err: e }, `${logError}; it will not survive a restart`);
       }
     },
-    error: () => lastError,
+    error: () => [stateError, logError].filter((e) => e !== null).join('; ') || null,
   };
 }
