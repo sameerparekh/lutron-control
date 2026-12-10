@@ -10,7 +10,7 @@ Terraform here gives lutron-control its own Cloudflare Tunnel, a public hostname
 | `outputs.tf` | `tunnel_token` (sensitive), `tunnel_id`, `url`, `access_aud`, `google_oauth_redirect_uri`. |
 | `host/` | How plex runs cloudflared for this tunnel: `compose.yaml` (container) or `cloudflared-lutron-control.service` (systemd). |
 
-The WifiHaven tunnel on the same host is not in this config. Terraform only manages the resources it creates, so `plan` and `apply` never read or change WifiHaven's tunnel, DNS records or Access apps.
+The WifiHaven tunnel on the same host is not in this config. Terraform only manages the resources it creates, so `plan` and `apply` never read or change WifiHaven's tunnel, DNS records or Access apps. One thing is account-wide: Cloudflare identity providers belong to the account, not to an app. An Access app (WifiHaven's included) that doesn't restrict its allowed logins will also offer the "Google (lutron-control)" button after the first apply. That doesn't let anyone new in, because each app's own policy still decides, but check WifiHaven's login page once after the first apply. To hide the button there, set that app's allowed identity providers.
 
 ## How it runs
 
@@ -26,7 +26,7 @@ The WifiHaven tunnel on the same host is not in this config. Terraform only mana
    - Authorized JavaScript origin `https://<team>.cloudflareaccess.com`
    - Authorized redirect URI `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback` (after apply, `terraform output google_oauth_redirect_uri` prints it)
 
-   ([Cloudflare: Google as an identity provider](https://developers.cloudflare.com/cloudflare-one/identity/idp-integration/google)). The consent screen must let in every allow-listed address: *External* for Gmail accounts. Access offers only this Google login for lutron-control and skips its login chooser; the email allow-list still decides who gets in.
+   ([Cloudflare: Google as an identity provider](https://developers.cloudflare.com/cloudflare-one/identity/idp-integration/google)). The consent screen must let in every allow-listed address: user type *External* for Gmail accounts, and publishing status *In production*. In *Testing*, only listed test users can sign in and their sign-ins expire after 7 days. Google is the only login lutron-control offers (one-time PIN is not), so every allow-listed address needs a Google account. Access offers only this Google login for lutron-control and skips its login chooser; the email allow-list still decides who gets in.
 4. **Cloudflare API token:** *My Profile → API Tokens → Create Token → Custom token*, with:
 
    | scope | permission | access |
