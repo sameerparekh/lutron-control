@@ -47,6 +47,7 @@ async function main(): Promise<void> {
     userAgent: config.nwsUserAgent,
     station: config.observationStation,
     requestTimeoutMs: config.weatherRequestTimeoutMs,
+    openSnow: config.openSnow,
   });
   const controller = createController({
     config,
@@ -59,9 +60,16 @@ async function main(): Promise<void> {
   ref.controller = controller;
 
   logger.info(
-    { dryRun: config.dryRun, wind: config.wind, zone: config.lutron.zoneName },
+    {
+      dryRun: config.dryRun,
+      wind: config.wind,
+      zone: config.lutron.zoneName,
+      // The key itself is never logged.
+      forecastSources: [...(config.openSnow ? ['opensnow'] : []), 'nws', 'open-meteo'],
+    },
     'starting lutron-control',
   );
+  if (!config.openSnow) logger.info({}, 'OpenSnow is off: OPENSNOW_API_KEY is not set');
   if (config.dryRun) logger.warn({}, 'DRY_RUN is on: decisions are logged, no commands are sent');
 
   try {

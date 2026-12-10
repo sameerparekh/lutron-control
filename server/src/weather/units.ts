@@ -19,6 +19,8 @@ const MPH_PER: Record<string, number> = {
   'wmoUnit:kn': 1852 / 1609.344,
   // Open-Meteo with wind_speed_unit=mph, as seen in server/test/fixtures/weather/*/open-meteo.json
   'mp/h': 1,
+  // OpenSnow with units=imperial, per https://opensnow.com/api/routes/forecast_:point__GET.html
+  'mi/h': 1,
 };
 
 /**

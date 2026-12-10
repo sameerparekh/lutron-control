@@ -18,12 +18,13 @@ Sources: [pylutron-caseta](https://github.com/gurumitts/pylutron-caseta) (Home A
 
 ## Wind
 
+- **OpenSnow** (optional, first when `OPENSNOW_API_KEY` is set): `GET api.opensnow.com/forecast/{lng},{lat}?v=1&api_key&elev&units=imperial&hours=24` ([docs](https://opensnow.com/api/routes/forecast_:point__GET.html)); `forecast_current` plus `forecast_hourly` `wind_speed` / `wind_gust_speed` in mi/h. Added 2026-12-10 at the owner's request: the owner reported that OpenSnow showed no wind at the house, matching what he saw outside. Partner key only ([access](https://opensnow.com/api/)); its terms require "Powered by OpenSnow" where the data is shown. NWS alerts and KBDU are still read, so a wind warning or a measured gust still turns the outlet off.
 - **NWS API** (`api.weather.gov`): no key, `User-Agent` required, unpublished rate limits.
   - `/points/{lat},{lon}` → BOU grid (cache; re-check daily).
   - `forecastGridData` → `windGust` / `windSpeed` time series with a unit field (read it; don't assume km/h).
   - `/alerts/active?point=…` → Wind Advisory, High Wind Watch/Warning.
   - KBDU latest observation → measured wind.
-- **Open-Meteo** fallback: hourly `wind_gusts_10m`, `wind_speed_10m` in mph.
+- **Open-Meteo** last fallback: hourly `wind_gusts_10m`, `wind_speed_10m` in mph.
 
 ## Rule
 
