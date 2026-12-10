@@ -94,6 +94,13 @@ const EnvSchema = z.object({
   WIND_ON_SUSTAINED_MPH: mph(10),
   /** How far ahead the forecast is checked. */
   WIND_LOOKAHEAD_MINUTES: minutes(180),
+  /**
+   * How far ahead the forecast must be below the restore thresholds to turn back on. Shorter
+   * than WIND_LOOKAHEAD_MINUTES on purpose (owner, 2026-12-10): a forecast gust two hours out
+   * that is above the restore but below the shutoff threshold shouldn't keep the outlet off now.
+   * Shutoff still looks the full WIND_LOOKAHEAD_MINUTES ahead. Must not exceed it (checked below).
+   */
+  WIND_RESTORE_LOOKAHEAD_MINUTES: minutes(60),
   /** Minimum time off before restoring, so the outlet doesn't flap. */
   WIND_MIN_OFF_MINUTES: minutes(60),
   /**
@@ -154,6 +161,7 @@ export interface WindConfig {
   onGustMph: number;
   onSustainedMph: number;
   lookaheadMinutes: number;
+  restoreLookaheadMinutes: number;
   minOffMinutes: number;
   staleFailsafeMinutes: number;
   pollMinutes: number;
@@ -218,6 +226,15 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   below('WIND_ON_GUST_MPH', 'WIND_OFF_GUST_MPH');
   below('WIND_ON_SUSTAINED_MPH', 'WIND_OFF_SUSTAINED_MPH');
   below('WEATHER_POLL_MINUTES', 'WEATHER_STALE_FAILSAFE_MINUTES');
+  const restoreLookahead = field('WIND_RESTORE_LOOKAHEAD_MINUTES');
+  const fullLookahead = field('WIND_LOOKAHEAD_MINUTES');
+  if (
+    restoreLookahead !== undefined &&
+    fullLookahead !== undefined &&
+    restoreLookahead > fullLookahead
+  ) {
+    problems.push('WIND_RESTORE_LOOKAHEAD_MINUTES: must not exceed WIND_LOOKAHEAD_MINUTES');
+  }
   const stale = field('WEATHER_STALE_FAILSAFE_MINUTES');
   const lookahead = field('WIND_LOOKAHEAD_MINUTES');
   if (stale !== undefined && lookahead !== undefined && stale > lookahead) {
@@ -259,6 +276,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       onGustMph: e.WIND_ON_GUST_MPH,
       onSustainedMph: e.WIND_ON_SUSTAINED_MPH,
       lookaheadMinutes: e.WIND_LOOKAHEAD_MINUTES,
+      restoreLookaheadMinutes: e.WIND_RESTORE_LOOKAHEAD_MINUTES,
       minOffMinutes: e.WIND_MIN_OFF_MINUTES,
       staleFailsafeMinutes: e.WEATHER_STALE_FAILSAFE_MINUTES,
       pollMinutes: e.WEATHER_POLL_MINUTES,

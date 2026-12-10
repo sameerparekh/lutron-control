@@ -81,7 +81,7 @@ function render(s) {
     '<table><tr><th></th><th class="num">Now considered</th><th class="num">Off at</th><th class="num">Back on below</th></tr>' +
     '<tr><td>Gust</td><td class="num ' + cls(d.gustOver) + '">' + mph(d.gustMph) + '</td><td class="num">' + t.offGustMph + '</td><td class="num">' + t.onGustMph + '</td></tr>' +
     '<tr><td>Sustained</td><td class="num ' + cls(d.sustainedOver) + '">' + mph(d.sustainedMph) + '</td><td class="num">' + t.offSustainedMph + '</td><td class="num">' + t.onSustainedMph + '</td></tr></table>' +
-    '<p class="muted">Looks ' + t.lookaheadMinutes + ' min ahead; stays off at least ' + t.minOffMinutes + ' min. Assessment: <strong>' + esc(d.assessment || '—') + '</strong></p>' +
+    '<p class="muted">Off: looks ' + t.lookaheadMinutes + ' min ahead; back on: looks ' + t.restoreLookaheadMinutes + ' min ahead; stays off at least ' + t.minOffMinutes + ' min. Assessment: <strong>' + esc(d.assessment || '—') + '</strong></p>' +
     (s.weather.alerts && s.weather.alerts.length
       ? '<p class="over">NWS: ' + s.weather.alerts.map((a) => esc(a.event) + ' ' + time(a.onset) + ' – ' + time(a.ends)).join('; ') + '</p>'
       : '<p class="muted">NWS wind alerts: ' + (s.weather.alerts === null ? 'unknown' : 'none') + '</p>');

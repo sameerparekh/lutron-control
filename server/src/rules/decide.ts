@@ -130,17 +130,31 @@ function assess(snapshot: WindSnapshot | null, now: Date, c: WindConfig): Wind {
   }
   if (unsafe) return { assessment: 'windy', gustMph, sustainedMph, reasons };
 
+  // Restoring looks only WIND_RESTORE_LOOKAHEAD_MINUTES ahead; anything at or above a shutoff
+  // threshold within the full look-ahead was already judged windy above.
+  const restoreEnd = new Date(now.getTime() + c.restoreLookaheadMinutes * MINUTE);
+  const soonGust = max([
+    maxInWindow(snapshot.gust, now, restoreEnd),
+    ...readings.map((r) => r.gustMph),
+  ]);
+  const soonSustained = max([
+    maxInWindow(snapshot.sustained, now, restoreEnd),
+    ...readings.map((r) => r.sustainedMph),
+  ]);
   const calm =
-    gustMph !== null &&
-    sustainedMph !== null &&
-    gustMph < c.onGustMph &&
-    sustainedMph < c.onSustainedMph &&
+    soonGust !== null &&
+    soonSustained !== null &&
+    soonGust < c.onGustMph &&
+    soonSustained < c.onSustainedMph &&
     snapshot.alerts !== null;
-  if (calm) return { assessment: 'calm', gustMph, sustainedMph, reasons: ['calm'] };
+  if (calm) {
+    const ahead = `next ${c.restoreLookaheadMinutes} min`;
+    return { assessment: 'calm', gustMph, sustainedMph, reasons: [`calm for the ${ahead}`] };
+  }
   if (snapshot.alerts === null) reasons.push('wind alerts unknown');
   else
     reasons.push(
-      `between thresholds (restore below ${c.onGustMph} gust / ${c.onSustainedMph} sustained)`,
+      `between thresholds (restore once below ${c.onGustMph} gust / ${c.onSustainedMph} sustained for the next ${c.restoreLookaheadMinutes} min)`,
     );
   return { assessment: 'between', gustMph, sustainedMph, reasons };
 }

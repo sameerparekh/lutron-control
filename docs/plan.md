@@ -37,6 +37,7 @@ One pure function: `decide(inputs, state, now) → action`.
 | Off: any NWS wind alert active | yes | |
 | Look-ahead | 3 h | deflating takes minutes; 12 h would keep the display dark most winter days |
 | On: gust < / sustained < | 15 / 10 mph | hysteresis, so it doesn't flap |
+| On: look-ahead for the restore | 1 h | owner's choice 2026-12-10: a forecast gust 2–3 h out between the restore and shutoff thresholds kept the outlet off on a calm afternoon. A gust at or above the shutoff threshold within the full 3 h still keeps it off. |
 | On: minimum time off | 60 min | |
 | On: only if the server turned it off, and inside the schedule window | — | never fight the Lutron schedule (confirmed by the owner 2026-12-09: on 1 hour before **sunrise**, off at 22:00 Mountain time) |
 | Schedule turns it on during a wind hold | turn it off again | |
