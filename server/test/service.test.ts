@@ -468,6 +468,59 @@ describe('service loop', () => {
     expect(s.log[0]).toMatchObject({ command: 'on', sent: true });
   });
 
+  it('keeps the decision log across a restart', async () => {
+    await start();
+    net.windScale = 2;
+    await controller.tick();
+    closeOutlet();
+    await bridge.stop();
+    bridge = new FakeBridge(certs);
+    bridge.levels.set(ZONE, 0);
+    const { app } = await start();
+    // Before the new process has decided anything, the old process's entries are there.
+    expect((await status(app)).log[0]).toMatchObject({
+      command: 'off',
+      sent: true,
+      trigger: 'poll',
+    });
+    clock.advanceMs(5 * MINUTE);
+    await controller.tick();
+    expect((await status(app)).log.some((e) => e.command === 'off' && e.sent)).toBe(true);
+  });
+
+  it('logs an outside change to the outlet even when it does nothing about it', async () => {
+    const { app } = await start();
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(100);
+    bridge.setLevelExternally(ZONE, 0);
+    await expect
+      .poll(async () => (await status(app)).log[0]?.outlet)
+      .toEqual({ on: false, by: 'other' });
+    const s = await status(app);
+    expect(s.log[0]).toMatchObject({ trigger: 'outlet-change', command: null });
+    expect(s.log[0]!.reasons.join(' ')).toMatch(/turned off by something other than this server/);
+    expect(logs.some((l) => /turned off by something other than this server/.test(l.msg))).toBe(
+      true,
+    );
+  });
+
+  it('notices a change made while it was not running', async () => {
+    await start();
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(100);
+    closeOutlet();
+    await bridge.stop();
+    // Someone turns it off during the restart.
+    bridge = new FakeBridge(certs);
+    bridge.levels.set(ZONE, 0);
+    const { app } = await start();
+    clock.advanceMs(5 * MINUTE);
+    await controller.tick();
+    const entry = (await status(app)).log.find((e) => e.trigger === 'boot');
+    expect(entry?.outlet).toEqual({ on: false, by: 'other' });
+    expect(entry?.reasons.join(' ')).toMatch(/while this server was not running/);
+  });
+
   it('keeps the hold in a file in the state directory', async () => {
     await start();
     net.windScale = 2;
