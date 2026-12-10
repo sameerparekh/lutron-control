@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { Logger } from './controller.js';
+import type { LogEntry, Logger } from './controller.js';
 
 /** What the controller keeps across restarts. */
 export interface PersistedState {
@@ -9,22 +9,49 @@ export interface PersistedState {
   hold: { since: Date } | null;
   /** The latest server turn-on (SERVER_ON_AT) acted on, so a restart never repeats it. */
   serverOnDone: Date | null;
+  /** The outlet's state when last seen, so a change made while the server was down is noticed. */
+  outletOn: boolean | null;
 }
 
 export interface StateStore {
   load(): PersistedState;
   save(state: PersistedState): void;
+  /** The decision log, newest first; empty if there is none or it is unreadable. */
+  loadLog(): LogEntry[];
+  saveLog(entries: readonly LogEntry[]): void;
   /** Why the last write (or the startup probe) failed, or null; shown on the status page. */
   error(): string | null;
 }
 
 const FILE = 'state.json';
+const LOG_FILE = 'log.json';
+const mphOrNull = z.number().nullable();
+/** The full LogEntry shape, so a file from another version is checked, not trusted. */
+const SavedLog = z.array(
+  z.object({
+    at: z.string().datetime(),
+    trigger: z.enum(['poll', 'outlet-change', 'reconnect', 'boot']),
+    assessment: z.enum(['windy', 'calm', 'between']).nullable(),
+    command: z.enum(['off', 'on']).nullable(),
+    sent: z.boolean(),
+    error: z.string().nullable(),
+    gustMph: mphOrNull,
+    sustainedMph: mphOrNull,
+    reasons: z.array(z.string()),
+    outlet: z
+      .object({ on: z.boolean(), by: z.literal('other') })
+      .nullable()
+      .optional(),
+  }),
+);
 const Saved = z.object({
   hold: z.object({ since: z.string().datetime() }).nullable(),
   // Absent in files written before the server's own turn-on existed.
   serverOnDone: z.string().datetime().nullable().default(null),
+  // Absent in files written before the outlet's last state was kept.
+  outletOn: z.boolean().nullable().default(null),
 });
-const EMPTY: PersistedState = { hold: null, serverOnDone: null };
+const EMPTY: PersistedState = { hold: null, serverOnDone: null, outletOn: null };
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
@@ -72,6 +99,7 @@ export function createFileStateStore(dir: string, logger: Logger): StateStore {
         return {
           hold: saved.hold ? { since: new Date(saved.hold.since) } : null,
           serverOnDone: saved.serverOnDone ? new Date(saved.serverOnDone) : null,
+          outletOn: saved.outletOn,
         };
       } catch (e) {
         return unreadable(e);
@@ -84,11 +112,29 @@ export function createFileStateStore(dir: string, logger: Logger): StateStore {
           JSON.stringify({
             hold: state.hold ? { since: state.hold.since.toISOString() } : null,
             serverOnDone: state.serverOnDone?.toISOString() ?? null,
+            outletOn: state.outletOn,
           }) + '\n',
         );
         lastError = null;
       } catch (e) {
         fail(e, 'saving state failed');
+      }
+    },
+    loadLog() {
+      try {
+        return SavedLog.parse(JSON.parse(readFileSync(join(dir, LOG_FILE), 'utf8')));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+          logger.warn({ err: e }, `decision log in ${dir} unreadable; starting a new one`);
+        }
+        return [];
+      }
+    },
+    saveLog(entries) {
+      try {
+        write(LOG_FILE, JSON.stringify(entries) + '\n');
+      } catch (e) {
+        fail(e, 'saving the decision log failed');
       }
     },
     error: () => lastError,

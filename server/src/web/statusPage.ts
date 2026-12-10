@@ -111,7 +111,7 @@ function render(s) {
     (s.weather.measuredNote ? '<p class="muted">' + esc(s.weather.measuredNote) + '</p>' : '');
 
   $('log').innerHTML = s.log.length
-    ? s.log.map((e) => '<tr><td>' + time(e.at) + '</td><td>' + esc(e.trigger) + '</td><td>' + esc(e.assessment) + ' (' + mph(e.gustMph) + '/' + mph(e.sustainedMph) + ')</td><td>' +
+    ? s.log.map((e) => '<tr><td>' + time(e.at) + '</td><td>' + esc(e.trigger) + '</td><td>' + (e.assessment ? esc(e.assessment) + ' (' + mph(e.gustMph) + '/' + mph(e.sustainedMph) + ')' : '—') + '</td><td>' +
         (e.command ? (e.sent ? 'turned ' + e.command : e.error ? '<span class="err">failed to turn ' + e.command + '</span>' : 'would turn ' + e.command + ' (dry run)') : '—') +
         '</td><td>' + esc(e.reasons.join('; ')) + '</td></tr>').join('')
     : '<tr><td colspan="5" class="muted">Nothing yet</td></tr>';
