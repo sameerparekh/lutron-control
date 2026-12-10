@@ -73,8 +73,8 @@ export function createFileStateStore(dir: string, logger: Logger): StateStore {
     renameSync(join(dir, `${name}.tmp`), join(dir, name));
   };
   const fail = (e: unknown, what: string) => {
-    stateError = `cannot save state in ${dir}: ${message(e)}`;
-    logger.error({ err: e }, `${what}: ${stateError}; holds will not survive a restart`);
+    stateError = `cannot save state in ${dir}: ${message(e)}; a restart forgets that the server turned the outlet off`;
+    logger.error({ err: e }, `${what}: ${stateError}`);
   };
 
   try {
@@ -138,8 +138,8 @@ export function createFileStateStore(dir: string, logger: Logger): StateStore {
         write(LOG_FILE, JSON.stringify(entries) + '\n');
         logError = null;
       } catch (e) {
-        logError = `cannot save the decision log in ${dir}: ${message(e)}`;
-        logger.error({ err: e }, `${logError}; it will not survive a restart`);
+        logError = `cannot save the decision log in ${dir}: ${message(e)}; a restart loses the log`;
+        logger.error({ err: e }, logError);
       }
     },
     error: () => [stateError, logError].filter((e) => e !== null).join('; ') || null,

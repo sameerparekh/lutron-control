@@ -588,7 +588,7 @@ describe('service loop', () => {
     writeFileSync(join(stateDir, 'log.json'), JSON.stringify([{ at: 'yesterday', trigger: 1 }]));
     closeOutlet();
     await start({}, bridge.port());
-    expect((await status(app)).log).toBeDefined();
+    expect((await status(app)).log).toEqual([]);
     expect(logs.filter((l) => /decision log.*unreadable/i.test(l.msg))).toHaveLength(2);
   });
 
@@ -600,8 +600,12 @@ describe('service loop', () => {
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
     const s = await status(app);
-    expect(s.stateError).toMatch(/decision log/);
-    expect(logs.some((l) => /holds will not survive/.test(l.msg))).toBe(false);
+    expect(s.stateError).toMatch(/decision log.*a restart loses the log/);
+    expect(s.stateError).not.toMatch(/turned the outlet off/);
+    // The page shows the store's own consequence, not one fixed text for every save error.
+    const page = await app.inject({ method: 'GET', url: '/' });
+    expect(page.body).not.toContain('a restart forgets that the server turned the outlet off');
+    expect(logs.some((l) => /forgets that the server/.test(l.msg))).toBe(false);
   });
 
   it('still turns the outlet off when the state directory cannot be written, and says so', async () => {
@@ -612,7 +616,9 @@ describe('service loop', () => {
     net.windScale = 2;
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
-    expect((await status(app)).stateError).toMatch(/not-a-dir/);
+    expect((await status(app)).stateError).toMatch(
+      /not-a-dir.*a restart forgets that the server turned the outlet off/,
+    );
   });
 
   it('serves the status page with the dry-run banner', async () => {
