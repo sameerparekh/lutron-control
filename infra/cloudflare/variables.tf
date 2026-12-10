@@ -40,13 +40,3 @@ variable "access_session_duration" {
   type        = string
   default     = "24h"
 }
-
-variable "google_identity_provider_id" {
-  description = "ID of the Google login (Zero Trust identity provider) Access offers. It is shared by several apps and managed outside this repo, so lutron-control only references it. CI passes the ACCESS_GOOGLE_IDP_ID repo variable."
-  type        = string
-
-  validation {
-    condition     = can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.google_identity_provider_id))
-    error_message = "google_identity_provider_id must be the identity provider's UUID (Zero Trust > Settings > Authentication)."
-  }
-}

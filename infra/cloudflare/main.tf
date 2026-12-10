@@ -82,12 +82,8 @@ resource "cloudflare_zero_trust_access_application" "lutron" {
     precedence = 1
   }]
 
-  # Sign-in with the account's shared Google login, managed outside this repo so no one app owns
-  # it. It is the only login offered, so Access skips its chooser and goes straight to Google.
-  # The policy above still decides who gets in: Google only proves which email the visitor owns.
-  allowed_idps              = [var.google_identity_provider_id]
-  auto_redirect_to_identity = true
-
+  # No allowed_idps: like the account's other Access apps, the login page offers every login
+  # method on the account (Google, one-time PIN). The policy above still decides who gets in.
   app_launcher_visible = false
 }
 
