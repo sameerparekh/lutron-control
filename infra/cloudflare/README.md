@@ -5,12 +5,12 @@ Terraform here gives lutron-control its own Cloudflare Tunnel, a public hostname
 | file | what |
 |---|---|
 | `versions.tf` | Terraform and provider versions, the R2 state backend. |
-| `main.tf` | Tunnel `lutron-control`, its ingress (hostname → `origin_service`, everything else 404), the proxied CNAME, the Google identity provider, the Access policy and application. |
-| `variables.tf`, `terraform.tfvars` | Inputs. Zone, hostname and origin are committed; the account ID comes from a repo variable; the email allow-list and Google OAuth client from repo secrets. |
-| `outputs.tf` | `tunnel_token` (sensitive), `tunnel_id`, `url`, `access_aud`, `google_oauth_redirect_uri`. |
+| `main.tf` | Tunnel `lutron-control`, its ingress (hostname → `origin_service`, everything else 404), the proxied CNAME, the Access policy and application (signing in with the account's existing Google login). |
+| `variables.tf`, `terraform.tfvars` | Inputs. Zone, hostname and origin are committed; the account ID and Google login ID come from repo variables, the email allow-list from a repo secret. |
+| `outputs.tf` | `tunnel_token` (sensitive), `tunnel_id`, `url`, `access_aud`. |
 | `host/` | How plex runs cloudflared for this tunnel: `compose.yaml` (container) or `cloudflared-lutron-control.service` (systemd). |
 
-The WifiHaven tunnel on the same host is not in this config. Terraform only manages the resources it creates, so `plan` and `apply` never read or change WifiHaven's tunnel, DNS records or Access apps. One thing is account-wide: Cloudflare identity providers belong to the account, not to an app. An Access app (WifiHaven's included) that doesn't restrict its allowed logins will also offer the "Google (lutron-control)" button after the first apply. That doesn't let anyone new in, because each app's own policy still decides, but check WifiHaven's login page once after the first apply. To hide the button there, set that app's allowed identity providers.
+The WifiHaven tunnel on the same host is not in this config. Terraform only manages the resources it creates, so `plan` and `apply` never read or change WifiHaven's tunnel, DNS records or Access apps. The Google login is shared by the account's Access apps and is not managed here either: lutron-control only references it by ID, so no one app owns it.
 
 ## How it runs
 
@@ -21,20 +21,15 @@ The WifiHaven tunnel on the same host is not in this config. Terraform only mana
 
 ## One-time setup
 
-1. **R2 state bucket:** in the dashboard, *R2 → Create bucket* `lutron-terraform-state`. Keep it private, with no public access, no bucket lock rules and no lifecycle rules. Then *R2 → Manage API tokens → Create API token* with **Object Read & Write**, limited to that bucket only. Keep its *Access Key ID* and *Secret Access Key*. The state holds secrets (tunnel secret and token, Google client secret), so nothing else should be able to read this bucket.
+1. **R2 state bucket:** in the dashboard, *R2 → Create bucket* `lutron-terraform-state`. Keep it private, with no public access, no bucket lock rules and no lifecycle rules. Then *R2 → Manage API tokens → Create API token* with **Object Read & Write**, limited to that bucket only. Keep its *Access Key ID* and *Secret Access Key*. The state holds secrets (the tunnel secret and token), so nothing else should be able to read this bucket.
 2. **Cloudflare Zero Trust:** the account needs a Zero Trust organization, which it already has if WifiHaven uses Access. Its team name is under *Zero Trust → Settings → Team name and domain*.
-3. **Google OAuth client** (created outside this repo): a *Web application* client with
-   - Authorized JavaScript origin `https://<team>.cloudflareaccess.com`
-   - Authorized redirect URI `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback` (after apply, `terraform output google_oauth_redirect_uri` prints it)
-
-   ([Cloudflare: Google as an identity provider](https://developers.cloudflare.com/cloudflare-one/identity/idp-integration/google)). The consent screen must let in every allow-listed address: user type *External* for Gmail accounts, and publishing status *In production*. In *Testing*, only listed test users can sign in and their sign-ins expire after 7 days. Google is the only login lutron-control offers (one-time PIN is not), so every allow-listed address needs a Google account. Access offers only this Google login for lutron-control and skips its login chooser; the email allow-list still decides who gets in.
+3. **Google login:** the account's Google identity provider, with its OAuth client, is set up outside this repo and shared with other apps. Copy its ID from *Zero Trust → Settings → Authentication → Login methods → (the Google login) → Edit*; the UUID is in the page URL. lutron-control offers only this login and skips Access's login chooser, so every allow-listed address needs a Google account, and the Google consent screen must accept all of them (*External*, *In production*). The email allow-list still decides who gets in.
 4. **Cloudflare API token:** *My Profile → API Tokens → Create Token → Custom token*, with:
 
    | scope | permission | access |
    |---|---|---|
    | Account | Cloudflare Tunnel | Edit |
    | Account | Access: Apps and Policies | Edit |
-   | Account | Access: Organizations, Identity Providers, and Groups | Edit |
    | Zone | DNS | Edit |
    | Zone | Zone | Read |
 
@@ -48,8 +43,7 @@ The WifiHaven tunnel on the same host is not in this config. Terraform only mana
    | secret | `R2_STATE_SECRET_ACCESS_KEY` | Secret Access Key of the R2 token from step 1 |
    | variable | `CLOUDFLARE_ACCOUNT_ID` | 32-character account ID (dashboard sidebar) |
    | secret | `ACCESS_ALLOWED_EMAILS` | JSON list, e.g. `["a@example.com","b@example.com"]` |
-   | secret | `GOOGLE_OAUTH_CLIENT_ID` | from step 3, ends in `.apps.googleusercontent.com` |
-   | secret | `GOOGLE_OAUTH_CLIENT_SECRET` | from step 3 |
+   | variable | `ACCESS_GOOGLE_IDP_ID` | the Google login's UUID from step 3 |
 
    The email allow-list is a secret, not a committed file or a plain variable, because this repo and its Actions logs are public: GitHub masks secrets in logs but prints variables. `allowed_emails` is also `sensitive`, so plans don't print the addresses. The cost: a plan shows that the list changed, not which emails. Keep `sensitive` anyway.
 

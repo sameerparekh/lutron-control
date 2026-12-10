@@ -10,7 +10,7 @@ terraform {
   # The endpoint and credentials come from the environment, so no account ID or key is committed:
   #   AWS_ENDPOINT_URL_S3=https://<account_id>.r2.cloudflarestorage.com
   #   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY = an R2 API token scoped to this bucket
-  # The state holds secrets (tunnel secret and token, Google OAuth client secret): keep the bucket
+  # The state holds secrets (the tunnel secret and token): keep the bucket
   # private and its token scoped to it.
   backend "s3" {
     bucket = "lutron-terraform-state"
