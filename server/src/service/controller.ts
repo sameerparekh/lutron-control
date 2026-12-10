@@ -206,12 +206,16 @@ export function createController({
     lastAttemptAt = clock.now();
     try {
       const previousNote = measuredNote(snapshot);
+      const previousSkipped = snapshot?.skipped.join('\n') ?? '';
       snapshot = await weather.fetch();
       weatherError = null;
       const note = measuredNote(snapshot);
       if (note !== null && note !== previousNote) logger.warn({}, note);
-      for (const why of snapshot.skipped) {
-        logger.warn({}, `forecast source skipped, using ${snapshot.source}: ${why}`);
+      // Logged when the reasons change, not on every poll; the status page shows them throughout.
+      if (snapshot.skipped.join('\n') !== previousSkipped) {
+        for (const why of snapshot.skipped) {
+          logger.warn({}, `forecast source skipped, using ${snapshot.source}: ${why}`);
+        }
       }
     } catch (e) {
       weatherError = message(e);
