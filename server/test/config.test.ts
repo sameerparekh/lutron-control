@@ -37,6 +37,7 @@ describe('loadConfig', () => {
       onGustMph: 15,
       onSustainedMph: 10,
       lookaheadMinutes: 180,
+      restoreLookaheadMinutes: 60,
       minOffMinutes: 60,
       staleFailsafeMinutes: 180,
       pollMinutes: 15,
@@ -82,6 +83,16 @@ describe('loadConfig', () => {
     expect(loadConfig(env).weatherRequestTimeoutMs).toBe(15_000);
     expect(problemsOf({ ...env, OPENSNOW_API_KEY: 'k', OPENSNOW_ELEVATION_FT: '5400' })).toContain(
       'WEATHER_REQUEST_TIMEOUT_SECONDS',
+    );
+  });
+
+  it('keeps the restore look-ahead within the shutoff look-ahead', () => {
+    expect(
+      loadConfig({ ...REQUIRED, WIND_RESTORE_LOOKAHEAD_MINUTES: '180' }).wind
+        .restoreLookaheadMinutes,
+    ).toBe(180);
+    expect(problemsOf({ ...REQUIRED, WIND_RESTORE_LOOKAHEAD_MINUTES: '181' })).toContain(
+      'WIND_RESTORE_LOOKAHEAD_MINUTES',
     );
   });
 

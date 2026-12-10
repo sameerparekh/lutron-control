@@ -205,6 +205,34 @@ describe('decide: turning back on', () => {
     expect(d.hold).toEqual({ since: at(-120) });
   });
 
+  it('judges the restore on the next hour only (WIND_RESTORE_LOOKAHEAD_MINUTES, default 60)', () => {
+    // Calm for the next hour, then gusts above the restore threshold but below the shutoff one.
+    const d = decide(
+      input({ ...held(120), snapshot: snapshot({ gust: series(8, { 1: 17, 2: 17 }) }) }),
+    );
+    expect(d.command).toBe('on');
+    expect(d.assessment).toBe('calm');
+  });
+
+  it('still holds when the next hour is above the restore threshold', () => {
+    const d = decide(input({ ...held(120), snapshot: snapshot({ gust: series(8, { 0: 17 }) }) }));
+    expect(d.command).toBeNull();
+    expect(d.assessment).toBe('between');
+  });
+
+  it('stays off when the shutoff threshold is reached within the full look-ahead', () => {
+    const d = decide(input({ ...held(120), snapshot: snapshot({ gust: series(8, { 2: 20 }) }) }));
+    expect(d.command).toBeNull();
+    expect(d.assessment).toBe('windy');
+    expect(d.hold).toEqual({ since: at(-120) });
+  });
+
+  it('counts a fresh measured gust in the restore check', () => {
+    const measured = { at: at(-20), sustainedMph: 5, gustMph: 17 };
+    const d = decide(input({ ...held(120), snapshot: snapshot({ measured }) }));
+    expect(d.command).toBeNull();
+  });
+
   it('never turns on outside the schedule window, and releases the hold there', () => {
     const d = decide(input({ ...held(120), windowOpen: false }));
     expect(d.command).toBeNull();
