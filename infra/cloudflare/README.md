@@ -4,7 +4,7 @@ Terraform here gives lutron-control its own Cloudflare Tunnel, a public hostname
 
 | file | what |
 |---|---|
-| `versions.tf` | Terraform and provider versions, HCP Terraform workspace `lutron-control-cloudflare`. |
+| `versions.tf` | Terraform and provider versions, the R2 state backend. |
 | `main.tf` | Tunnel `lutron-control`, its ingress (hostname → `origin_service`, everything else 404), the proxied CNAME, the Google identity provider, the Access policy and application. |
 | `variables.tf`, `terraform.tfvars` | Inputs. Zone, hostname and origin are committed; the account ID comes from a repo variable; the email allow-list and Google OAuth client from repo secrets. |
 | `outputs.tf` | `tunnel_token` (sensitive), `tunnel_id`, `url`, `access_aud`, `google_oauth_redirect_uri`. |
@@ -14,13 +14,14 @@ The WifiHaven tunnel on the same host is not in this config. Terraform only mana
 
 ## How it runs
 
-- **State:** HCP Terraform, workspace `lutron-control-cloudflare` in the organization named by `TF_CLOUD_ORGANIZATION`, execution mode **Local**. HCP only stores state and the lock; Terraform runs in GitHub Actions (or your shell) with the Cloudflare token.
-- **CI:** `.github/workflows/cloudflare.yml`, triggered by changes under `infra/cloudflare/`. Every PR gets `fmt`/`validate`; same-repo PRs also get `plan`, printed in the job summary. A merge to `main` runs `apply`. Each branch has its own concurrency group (never cancelled mid-run), and the HCP state lock keeps runs on different branches from overlapping.
+- **State:** a private Cloudflare R2 bucket, `lutron-control-tfstate`, key `infra/cloudflare/terraform.tfstate`, through Terraform's `s3` backend ([Cloudflare: remote R2 backend](https://developers.cloudflare.com/terraform/advanced-topics/remote-backend/)). Locking is `use_lockfile` (Terraform 1.10+): a `.tflock` object written with a conditional PUT, which R2 supports ([R2 conditional operations](https://developers.cloudflare.com/r2/api/s3/conditional-operations/)). The endpoint and R2 credentials come from `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, so nothing account-specific is committed. This follows the R2 research in WifiHaven issue 3037.
+- **R2 caveats** (from the same research): don't turn on R2 bucket locks for the state bucket, because a blocked write then returns 409 instead of the 412 Terraform reads as "locked". R2 has no object versioning, so there is no built-in rollback of state. Every resource here can be re-imported if the state is lost. A run that is killed mid-apply leaves `infra/cloudflare/terraform.tfstate.tflock` behind. Delete it in the R2 dashboard only after checking that no workflow run is active.
+- **CI:** `.github/workflows/cloudflare.yml`, triggered by changes under `infra/cloudflare/`. Every PR gets `fmt`/`validate`; same-repo PRs also get `plan`, printed in the job summary. A merge to `main` runs `apply`. Each branch has its own concurrency group (never cancelled mid-run), and the state lock in R2 keeps runs on different branches from overlapping.
 - If a secret or variable is missing, the job fails and lists every missing one.
 
 ## One-time setup
 
-1. **HCP Terraform:** in your organization, create workspace `lutron-control-cloudflare` (CLI-driven workflow) and set *Settings → General → Execution mode* to **Local**. Create a team or user API token that can write state there.
+1. **R2 state bucket:** in the dashboard, *R2 → Create bucket* `lutron-control-tfstate`. Keep it private, with no public access, no bucket lock rules and no lifecycle rules. Then *R2 → Manage API tokens → Create API token* with **Object Read & Write**, limited to that bucket only. Keep its *Access Key ID* and *Secret Access Key*. The state holds secrets (tunnel secret and token, Google client secret), so nothing else should be able to read this bucket.
 2. **Cloudflare Zero Trust:** the account needs a Zero Trust organization, which it already has if WifiHaven uses Access. Its team name is under *Zero Trust → Settings → Team name and domain*.
 3. **Google OAuth client** (created outside this repo): a *Web application* client with
    - Authorized JavaScript origin `https://<team>.cloudflareaccess.com`
@@ -43,8 +44,8 @@ The WifiHaven tunnel on the same host is not in this config. Terraform only mana
    | kind | name | value |
    |---|---|---|
    | secret | `CLOUDFLARE_API_TOKEN` | the token from step 4 |
-   | secret | `TF_API_TOKEN` | the HCP Terraform token from step 1 |
-   | variable | `TF_CLOUD_ORGANIZATION` | HCP organization name |
+   | secret | `R2_STATE_ACCESS_KEY_ID` | Access Key ID of the R2 token from step 1 |
+   | secret | `R2_STATE_SECRET_ACCESS_KEY` | Secret Access Key of the R2 token from step 1 |
    | variable | `CLOUDFLARE_ACCOUNT_ID` | 32-character account ID (dashboard sidebar) |
    | secret | `ACCESS_ALLOWED_EMAILS` | JSON list, e.g. `["a@example.com","b@example.com"]` |
    | secret | `GOOGLE_OAUTH_CLIENT_ID` | from step 3, ends in `.apps.googleusercontent.com` |
@@ -56,11 +57,12 @@ The WifiHaven tunnel on the same host is not in this config. Terraform only mana
 
 ## Getting the tunnel token
 
-After the first apply, from a shell logged in to HCP (`terraform login`):
+After the first apply, with the R2 token from step 1:
 
 ```
 cd infra/cloudflare
-export TF_CLOUD_ORGANIZATION=<org>
+export AWS_ENDPOINT_URL_S3=https://<account_id>.r2.cloudflarestorage.com
+export AWS_ACCESS_KEY_ID=<R2 access key id> AWS_SECRET_ACCESS_KEY=<R2 secret>
 terraform init
 terraform output -raw tunnel_token
 ```
