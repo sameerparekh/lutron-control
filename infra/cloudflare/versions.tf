@@ -13,7 +13,7 @@ terraform {
   # The state holds secrets (tunnel secret and token, Google OAuth client secret): keep the bucket
   # private and its token scoped to it.
   backend "s3" {
-    bucket = "lutron-control-tfstate"
+    bucket = "lutron-terraform-state"
     key    = "infra/cloudflare/terraform.tfstate"
     region = "auto"
 
