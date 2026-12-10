@@ -18,3 +18,8 @@ output "access_aud" {
   description = "Access application audience tag (for validating the Cf-Access-Jwt-Assertion header, if the app ever does)."
   value       = cloudflare_zero_trust_access_application.lutron.aud
 }
+
+output "google_oauth_redirect_uri" {
+  description = "Authorized redirect URI to set on the Google OAuth client: https://<team>.cloudflareaccess.com/cdn-cgi/access/callback."
+  value       = cloudflare_zero_trust_access_identity_provider.google.config.redirect_url
+}

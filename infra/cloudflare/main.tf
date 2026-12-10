@@ -53,6 +53,20 @@ resource "cloudflare_dns_record" "lutron" {
   }
 }
 
+# Sign-in with Google. The policy below still decides who gets in: a Google login only proves which
+# email the visitor owns. The OAuth client is created outside this repo; its redirect URI is the
+# google_oauth_redirect_uri output.
+resource "cloudflare_zero_trust_access_identity_provider" "google" {
+  account_id = var.cloudflare_account_id
+  name       = "Google (lutron-control)"
+  type       = "google"
+
+  config = {
+    client_id     = var.google_oauth_client_id
+    client_secret = var.google_oauth_client_secret
+  }
+}
+
 resource "cloudflare_zero_trust_access_policy" "allow_listed_emails" {
   account_id = var.cloudflare_account_id
   name       = "lutron-control: allow-listed emails"
@@ -81,6 +95,10 @@ resource "cloudflare_zero_trust_access_application" "lutron" {
     id         = cloudflare_zero_trust_access_policy.allow_listed_emails.id
     precedence = 1
   }]
+
+  # Google is the only login offered, so Access skips its chooser and goes straight to Google.
+  allowed_idps              = [cloudflare_zero_trust_access_identity_provider.google.id]
+  auto_redirect_to_identity = true
 
   app_launcher_visible = false
 }

@@ -5,9 +5,9 @@ Terraform here gives lutron-control its own Cloudflare Tunnel, a public hostname
 | file | what |
 |---|---|
 | `versions.tf` | Terraform and provider versions, HCP Terraform workspace `lutron-control-cloudflare`. |
-| `main.tf` | Tunnel `lutron-control`, its ingress (hostname → `origin_service`, everything else 404), the proxied CNAME, the Access policy and application. |
-| `variables.tf`, `terraform.tfvars` | Inputs. Zone, hostname and origin are committed; the account ID comes from a repo variable and the email allow-list from a repo secret. |
-| `outputs.tf` | `tunnel_token` (sensitive), `tunnel_id`, `url`, `access_aud`. |
+| `main.tf` | Tunnel `lutron-control`, its ingress (hostname → `origin_service`, everything else 404), the proxied CNAME, the Google identity provider, the Access policy and application. |
+| `variables.tf`, `terraform.tfvars` | Inputs. Zone, hostname and origin are committed; the account ID comes from a repo variable; the email allow-list and Google OAuth client from repo secrets. |
+| `outputs.tf` | `tunnel_token` (sensitive), `tunnel_id`, `url`, `access_aud`, `google_oauth_redirect_uri`. |
 | `host/` | How plex runs cloudflared for this tunnel: `compose.yaml` (container) or `cloudflared-lutron-control.service` (systemd). |
 
 The WifiHaven tunnel on the same host is not in this config. Terraform only manages the resources it creates, so `plan` and `apply` never read or change WifiHaven's tunnel, DNS records or Access apps.
@@ -15,35 +15,44 @@ The WifiHaven tunnel on the same host is not in this config. Terraform only mana
 ## How it runs
 
 - **State:** HCP Terraform, workspace `lutron-control-cloudflare` in the organization named by `TF_CLOUD_ORGANIZATION`, execution mode **Local**. HCP only stores state and the lock; Terraform runs in GitHub Actions (or your shell) with the Cloudflare token.
-- **CI:** `.github/workflows/cloudflare.yml`, triggered by changes under `infra/cloudflare/`. Every PR gets `fmt`/`validate`; same-repo PRs also get `plan`, printed in the job summary. A merge to `main` runs `apply`. Jobs share one concurrency group, so two runs never touch state at once.
+- **CI:** `.github/workflows/cloudflare.yml`, triggered by changes under `infra/cloudflare/`. Every PR gets `fmt`/`validate`; same-repo PRs also get `plan`, printed in the job summary. A merge to `main` runs `apply`. Each branch has its own concurrency group (never cancelled mid-run), and the HCP state lock keeps runs on different branches from overlapping.
 - If a secret or variable is missing, the job fails and lists every missing one.
 
 ## One-time setup
 
 1. **HCP Terraform:** in your organization, create workspace `lutron-control-cloudflare` (CLI-driven workflow) and set *Settings → General → Execution mode* to **Local**. Create a team or user API token that can write state there.
-2. **Cloudflare Zero Trust:** the account needs a Zero Trust organization (team domain), which it already has if WifiHaven uses Access. Under *Settings → Authentication* make sure a login method that works with plain emails is on. One-time PIN works for any email; a Google login also works for the Gmail addresses.
-3. **Cloudflare API token:** *My Profile → API Tokens → Create Token → Custom token*, with:
+2. **Cloudflare Zero Trust:** the account needs a Zero Trust organization, which it already has if WifiHaven uses Access. Its team name is under *Zero Trust → Settings → Team name and domain*.
+3. **Google OAuth client** (created outside this repo): a *Web application* client with
+   - Authorized JavaScript origin `https://<team>.cloudflareaccess.com`
+   - Authorized redirect URI `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback` (after apply, `terraform output google_oauth_redirect_uri` prints it)
+
+   ([Cloudflare: Google as an identity provider](https://developers.cloudflare.com/cloudflare-one/identity/idp-integration/google)). The consent screen must let in every allow-listed address: *External* for Gmail accounts. Access offers only this Google login for lutron-control and skips its login chooser; the email allow-list still decides who gets in.
+4. **Cloudflare API token:** *My Profile → API Tokens → Create Token → Custom token*, with:
 
    | scope | permission | access |
    |---|---|---|
    | Account | Cloudflare Tunnel | Edit |
    | Account | Access: Apps and Policies | Edit |
+   | Account | Access: Organizations, Identity Providers, and Groups | Edit |
    | Zone | DNS | Edit |
    | Zone | Zone | Read |
 
    *Account Resources:* include only your account. *Zone Resources:* include only the zone in `terraform.tfvars`. Leave *Client IP Address Filtering* empty (GitHub-hosted runners have no fixed IPs); set a TTL if you want the token to expire.
-4. **GitHub repo** (*Settings → Secrets and variables → Actions*):
+5. **GitHub repo** (*Settings → Secrets and variables → Actions*):
 
    | kind | name | value |
    |---|---|---|
-   | secret | `CLOUDFLARE_API_TOKEN` | the token from step 3 |
+   | secret | `CLOUDFLARE_API_TOKEN` | the token from step 4 |
    | secret | `TF_API_TOKEN` | the HCP Terraform token from step 1 |
    | variable | `TF_CLOUD_ORGANIZATION` | HCP organization name |
    | variable | `CLOUDFLARE_ACCOUNT_ID` | 32-character account ID (dashboard sidebar) |
    | secret | `ACCESS_ALLOWED_EMAILS` | JSON list, e.g. `["a@example.com","b@example.com"]` |
+   | secret | `GOOGLE_OAUTH_CLIENT_ID` | from step 3, ends in `.apps.googleusercontent.com` |
+   | secret | `GOOGLE_OAUTH_CLIENT_SECRET` | from step 3 |
 
-   The email allow-list is a secret, not a committed file or a plain variable, because this repo and its Actions logs are public: GitHub masks secrets in logs but prints variables. `allowed_emails` is also `sensitive`, so plans don't print the addresses.
-5. **`terraform.tfvars`:** set `zone_name` and `hostname`. `plan` fails until they are real values.
+   The email allow-list is a secret, not a committed file or a plain variable, because this repo and its Actions logs are public: GitHub masks secrets in logs but prints variables. `allowed_emails` is also `sensitive`, so plans don't print the addresses. The cost: a plan shows that the list changed, not which emails. Keep `sensitive` anyway.
+
+`origin_service` in `terraform.tfvars` must match `HTTP_PORT` in plex's `.env` (8090). If that port changes, change both.
 
 ## Getting the tunnel token
 

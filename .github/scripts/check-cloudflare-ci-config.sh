@@ -9,6 +9,8 @@ missing=()
 [[ -n "${TF_CLOUD_ORGANIZATION:-}" ]] || missing+=("variable TF_CLOUD_ORGANIZATION (HCP Terraform organization name)")
 [[ -n "${TF_VAR_cloudflare_account_id:-}" ]] || missing+=("variable CLOUDFLARE_ACCOUNT_ID (32-character account ID)")
 [[ -n "${TF_VAR_allowed_emails:-}" ]] || missing+=("secret ACCESS_ALLOWED_EMAILS (JSON list of emails)")
+[[ -n "${TF_VAR_google_oauth_client_id:-}" ]] || missing+=("secret GOOGLE_OAUTH_CLIENT_ID (Google OAuth client ID)")
+[[ -n "${TF_VAR_google_oauth_client_secret:-}" ]] || missing+=("secret GOOGLE_OAUTH_CLIENT_SECRET (Google OAuth client secret)")
 
 if ((${#missing[@]})); then
   echo "Missing repository configuration (Settings > Secrets and variables > Actions):" >&2

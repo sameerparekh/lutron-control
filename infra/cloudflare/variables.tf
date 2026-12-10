@@ -40,3 +40,20 @@ variable "access_session_duration" {
   type        = string
   default     = "24h"
 }
+
+variable "google_oauth_client_id" {
+  description = "Client ID of the Google OAuth client Access signs users in with (Google Cloud > APIs & Services > Credentials). CI passes the GOOGLE_OAUTH_CLIENT_ID repo secret."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = endswith(var.google_oauth_client_id, ".apps.googleusercontent.com")
+    error_message = "google_oauth_client_id must be a Google OAuth client ID ending in .apps.googleusercontent.com."
+  }
+}
+
+variable "google_oauth_client_secret" {
+  description = "Secret of that Google OAuth client. CI passes the GOOGLE_OAUTH_CLIENT_SECRET repo secret."
+  type        = string
+  sensitive   = true
+}
