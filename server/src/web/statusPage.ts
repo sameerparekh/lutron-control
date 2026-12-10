@@ -70,7 +70,8 @@ function render(s) {
   if (s.outlet.error) errs.push('Bridge: ' + s.outlet.error);
   if (s.weather.error) errs.push('Weather: ' + s.weather.error);
   if (s.schedule.error) errs.push('Lutron schedule: ' + s.schedule.error + (s.schedule.readAt ? ' (using the one read ' + time(s.schedule.readAt) + ')' : ' (the outlet will not be turned back on until it can be read)'));
-  if (s.stateError) errs.push('Saved state: ' + s.stateError + ' (a restart forgets that the server turned the outlet off)');
+  // Each message says what a restart would lose (service/stateStore.ts).
+  if (s.stateError) errs.push('Saved state: ' + s.stateError);
   $('errors').innerHTML = errs.map((e) => '<p class="err">' + esc(e) + '</p>').join('');
 
   const t = s.thresholds;
