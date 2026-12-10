@@ -28,6 +28,8 @@ export class WeatherNetwork {
   windScale = 1;
   windAlerts = false;
   down = false;
+  /** Answer 503 for the NWS grid forecast only, so the client falls back to Open-Meteo. */
+  gridDown = false;
   /** Serve a real KBDU report whose wind had not passed QC yet, and no recent list. */
   observationWithoutWind = false;
   readonly requests: string[] = [];
@@ -38,6 +40,7 @@ export class WeatherNetwork {
     const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
     if (/\/points\//.test(url)) return json(read('nws-points.json'));
     if (/\/gridpoints\//.test(url)) {
+      if (this.gridDown) return new Response('unavailable', { status: 503 });
       const g = read('nws-gridpoints.json');
       for (const k of ['windGust', 'windSpeed'] as const) {
         for (const v of g.properties[k].values) if (v.value !== null) v.value *= this.windScale;
