@@ -57,7 +57,7 @@ One pure function: `decide(inputs, state, now) → action`.
 4. Lutron client, `pair` and `zones` CLI, fake LEAP bridge for tests.
 5. Service loop, decision log, `/api/status`, and a web status page: outlet state and who set it, the current decision and its reasons, forecast vs thresholds, measured wind, alerts, data freshness and source, the schedule window, a dry-run banner, recent decisions. Dry-run.
    - The loop polls every `WEATHER_POLL_MINUTES` and also re-decides on every zone status push from the bridge, so a schedule turning the outlet on in wind is turned back off within seconds, on the wind already known.
-   - The decision log is in memory (last 200 entries that sent a command or changed the assessment); it resets on restart.
+   - The decision log keeps the last 200 entries that sent a command, changed the assessment, or record a change to the outlet the server didn't make (including one made while it was down or the bridge was unreachable). It is saved in `STATE_DIR/log.json`, so restarts and updates keep it.
    - The status page and API have no auth. They are read-only (no endpoint changes the outlet), so the exposure is the wind and outlet state to anyone on the LAN. Set `HOST=127.0.0.1` to keep them on the host.
 6. Deploy to the LAN host in dry-run for a week.
 7. Go live; notifications.

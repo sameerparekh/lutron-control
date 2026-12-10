@@ -23,12 +23,14 @@ export interface Logger {
   error(obj: object, msg: string): void;
 }
 
-export type Trigger = 'poll' | 'outlet-change' | 'reconnect';
+export const TRIGGERS = ['poll', 'outlet-change', 'reconnect', 'boot'] as const;
+export type Trigger = (typeof TRIGGERS)[number];
 
 export interface LogEntry {
   at: string;
   trigger: Trigger;
-  assessment: Assessment;
+  /** null for an entry that records an outside change, made before any decision. */
+  assessment: Assessment | null;
   command: Decision['command'];
   /** False in dry run, or when the command failed. */
   sent: boolean;
@@ -36,6 +38,8 @@ export interface LogEntry {
   gustMph: number | null;
   sustainedMph: number | null;
   reasons: string[];
+  /** Set when the entry records a change to the outlet that this server did not make. */
+  outlet?: { on: boolean; by: 'other' } | null;
 }
 
 /** What GET /api/status returns; the status page renders it. */
@@ -128,7 +132,7 @@ export interface ControllerDeps {
   store: StateStore;
 }
 
-/** Decision log entries kept in memory (lost on restart; docs/plan.md milestone 5). */
+/** Decision log entries kept, newest first; saved in STATE_DIR so restarts keep them. */
 export const LOG_SIZE = 200;
 /** Hours of forecast the status shows. Display only; decide() uses WIND_LOOKAHEAD_MINUTES. */
 export const FORECAST_HOURS = 12;
@@ -169,7 +173,35 @@ export function createController({
   let scheduleAttemptAt: Date | null = null;
   let scheduleError: string | null = null;
   let last: { at: Date; decision: Decision } | null = null;
-  const log: LogEntry[] = [];
+  const log: LogEntry[] = store.loadLog().slice(0, LOG_SIZE);
+  const addLog = (entry: LogEntry) => {
+    log.unshift(entry);
+    log.length = Math.min(log.length, LOG_SIZE);
+    store.saveLog(log);
+  };
+  /** The outlet's state when last read, by this process or (until its first read) the previous one. */
+  let lastSeen: boolean | null = saved.outletOn;
+  let readSinceBoot = false;
+  const saveState = () => store.save({ hold, serverOnDone, outletOn: lastSeen });
+  /** Records a change to the outlet that this server did not make, in the log and the logs. */
+  const noteOutside = (on: boolean, trigger: Trigger, why: string) => {
+    const reason = `outlet turned ${on ? 'on' : 'off'} ${why}`;
+    // Info, not warn: the Lutron schedule's own on/off events are outside changes every day.
+    logger.info({}, reason);
+    const d = last?.decision;
+    addLog({
+      at: iso(clock.now()),
+      trigger,
+      assessment: d?.assessment ?? null,
+      command: null,
+      sent: false,
+      error: null,
+      gustMph: d?.gustMph ?? null,
+      sustainedMph: d?.sustainedMph ?? null,
+      reasons: [reason],
+      outlet: { on, by: 'other' },
+    });
+  };
   // Evaluations run one at a time, so a zone push can't interleave with a poll.
   let queue: Promise<void> = Promise.resolve();
   const serial = (job: () => Promise<void>) => {
@@ -179,13 +211,28 @@ export function createController({
     return queue;
   };
 
-  function noteOutlet(on: boolean) {
-    // The first reading after boot is not a change anyone made.
-    if (outletOn !== null && on !== outletOn) {
-      lastChange = { on, at: iso(clock.now()), by: expecting === on ? 'server' : 'other' };
+  function noteOutlet(on: boolean, trigger: Trigger) {
+    const first = !readSinceBoot;
+    readSinceBoot = true;
+    // Compared with the last state ever seen, not just the last reading: a change made while the
+    // server was down, or while the bridge was unreachable, is still caught.
+    if (lastSeen !== null && on !== lastSeen) {
+      const by = expecting === on ? 'server' : 'other';
+      if (!first) lastChange = { on, at: iso(clock.now()), by };
+      if (by === 'other') {
+        const was = lastSeen ? 'on' : 'off';
+        if (first) noteOutside(on, 'boot', `while this server was not running (last seen ${was})`);
+        else if (outletOn === null) {
+          noteOutside(on, trigger, `while the bridge was unreachable (last seen ${was})`);
+        } else noteOutside(on, trigger, 'by something other than this server');
+      }
     }
     if (expecting === on) expecting = null;
     outletOn = on;
+    if (on !== lastSeen) {
+      lastSeen = on;
+      saveState();
+    }
   }
 
   /** Why the station gives no measured wind right now, or null. Decisions then use the forecast. */
@@ -276,7 +323,7 @@ export function createController({
   async function readOutlet() {
     try {
       usingOutlet = true;
-      noteOutlet(await outlet.read().finally(() => (usingOutlet = false)));
+      noteOutlet(await outlet.read().finally(() => (usingOutlet = false)), 'poll');
       outletError = null;
     } catch (e) {
       outletOn = null;
@@ -307,10 +354,10 @@ export function createController({
       !sameHold(decision.hold, hold) ||
       decision.serverOnDone?.getTime() !== serverOnDone?.getTime()
     ) {
-      store.save({ hold: decision.hold, serverOnDone: decision.serverOnDone });
+      hold = decision.hold;
+      serverOnDone = decision.serverOnDone;
+      saveState();
     }
-    hold = decision.hold;
-    serverOnDone = decision.serverOnDone;
     let sent = false;
     let error: string | null = null;
     if (decision.command !== null) {
@@ -323,7 +370,7 @@ export function createController({
           expecting = on;
           usingOutlet = true;
           await outlet.set(on).finally(() => (usingOutlet = false));
-          noteOutlet(on);
+          noteOutlet(on, trigger);
           outletError = null;
           sent = true;
           logger.info({ decision }, `turned the outlet ${decision.command} (${why})`);
@@ -339,7 +386,7 @@ export function createController({
       }
     }
     if (decision.command !== null || decision.assessment !== last?.decision.assessment) {
-      log.unshift({
+      addLog({
         at: iso(now),
         trigger,
         assessment: decision.assessment,
@@ -350,7 +397,6 @@ export function createController({
         sustainedMph: decision.sustainedMph,
         reasons: decision.reasons,
       });
-      log.length = Math.min(log.length, LOG_SIZE);
     }
     last = { at: now, decision };
   }
@@ -384,7 +430,7 @@ export function createController({
 
     outletChanged: (on) => {
       void serial(async () => {
-        noteOutlet(on);
+        noteOutlet(on, 'outlet-change');
         await evaluate('outlet-change');
       });
     },

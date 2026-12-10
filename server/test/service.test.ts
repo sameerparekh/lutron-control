@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -335,6 +335,23 @@ describe('service loop', () => {
     expect(s.outlet).toMatchObject({ on: true, error: null });
   });
 
+  it('logs an outside change made while the bridge was unreachable', async () => {
+    const { app } = await start();
+    await controller.tick();
+    const port = bridge.port();
+    await bridge.stop();
+    clock.advanceMs(5 * MINUTE);
+    await controller.tick();
+    expect((await status(app)).outlet.on).toBeNull();
+    bridge = new FakeBridge(certs);
+    bridge.levels.set(ZONE, 0); // turned off while the server couldn't see it
+    await bridge.startOn(port);
+    clock.advanceMs(5 * MINUTE);
+    await controller.tick();
+    const entry = (await status(app)).log.find((e) => e.outlet);
+    expect(entry).toMatchObject({ outlet: { on: false, by: 'other' } });
+  });
+
   it('reconnects after the bridge drops a live connection, and hears pushes again', async () => {
     const { app } = await start();
     await controller.tick();
@@ -468,6 +485,59 @@ describe('service loop', () => {
     expect(s.log[0]).toMatchObject({ command: 'on', sent: true });
   });
 
+  it('keeps the decision log across a restart', async () => {
+    await start();
+    net.windScale = 2;
+    await controller.tick();
+    closeOutlet();
+    await bridge.stop();
+    bridge = new FakeBridge(certs);
+    bridge.levels.set(ZONE, 0);
+    const { app } = await start();
+    // Before the new process has decided anything, the old process's entries are there.
+    expect((await status(app)).log[0]).toMatchObject({
+      command: 'off',
+      sent: true,
+      trigger: 'poll',
+    });
+    clock.advanceMs(5 * MINUTE);
+    await controller.tick();
+    expect((await status(app)).log.some((e) => e.command === 'off' && e.sent)).toBe(true);
+  });
+
+  it('logs an outside change to the outlet even when it does nothing about it', async () => {
+    const { app } = await start();
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(100);
+    bridge.setLevelExternally(ZONE, 0);
+    await expect
+      .poll(async () => (await status(app)).log[0]?.outlet)
+      .toEqual({ on: false, by: 'other' });
+    const s = await status(app);
+    expect(s.log[0]).toMatchObject({ trigger: 'outlet-change', command: null });
+    expect(s.log[0]!.reasons.join(' ')).toMatch(/turned off by something other than this server/);
+    expect(logs.some((l) => /turned off by something other than this server/.test(l.msg))).toBe(
+      true,
+    );
+  });
+
+  it('notices a change made while it was not running', async () => {
+    await start();
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(100);
+    closeOutlet();
+    await bridge.stop();
+    // Someone turns it off during the restart.
+    bridge = new FakeBridge(certs);
+    bridge.levels.set(ZONE, 0);
+    const { app } = await start();
+    clock.advanceMs(5 * MINUTE);
+    await controller.tick();
+    const entry = (await status(app)).log.find((e) => e.trigger === 'boot');
+    expect(entry?.outlet).toEqual({ on: false, by: 'other' });
+    expect(entry?.reasons.join(' ')).toMatch(/while this server was not running/);
+  });
+
   it('keeps the hold in a file in the state directory', async () => {
     await start();
     net.windScale = 2;
@@ -501,6 +571,37 @@ describe('service loop', () => {
     await controller.tick();
     // No remembered hold: the server never turns on an outlet it did not turn off.
     expect(bridge.levels.get(ZONE)).toBe(0);
+  });
+
+  it('starts a new decision log, and still turns the outlet off, when the saved one is unreadable', async () => {
+    writeFileSync(join(stateDir, 'log.json'), '{not json');
+    const { app } = await start();
+    expect(logs.some((l) => l.level === 'warn' && /decision log.*unreadable/i.test(l.msg))).toBe(
+      true,
+    );
+    net.windScale = 2;
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    const s = await status(app);
+    expect(s.log[0]).toMatchObject({ command: 'off', sent: true });
+    // An entry in a shape this version does not know is treated the same way.
+    writeFileSync(join(stateDir, 'log.json'), JSON.stringify([{ at: 'yesterday', trigger: 1 }]));
+    closeOutlet();
+    await start({}, bridge.port());
+    expect((await status(app)).log).toBeDefined();
+    expect(logs.filter((l) => /decision log.*unreadable/i.test(l.msg))).toHaveLength(2);
+  });
+
+  it('keeps decision-log write errors apart from hold errors', async () => {
+    const { app } = await start();
+    // A directory where the log file should be: log writes fail, state writes still work.
+    mkdirSync(join(stateDir, 'log.json'));
+    net.windScale = 2;
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    const s = await status(app);
+    expect(s.stateError).toMatch(/decision log/);
+    expect(logs.some((l) => /holds will not survive/.test(l.msg))).toBe(false);
   });
 
   it('still turns the outlet off when the state directory cannot be written, and says so', async () => {

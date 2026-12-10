@@ -32,7 +32,8 @@ export interface DecideInput {
  * with nothing at a shutoff threshold over the full look-ahead and alerts known to be clear.
  * between: neither; nothing changes (hysteresis).
  */
-export type Assessment = 'windy' | 'calm' | 'between';
+export const ASSESSMENTS = ['windy', 'calm', 'between'] as const;
+export type Assessment = (typeof ASSESSMENTS)[number];
 
 export interface Decision {
   command: 'off' | 'on' | null;
