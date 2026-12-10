@@ -1,0 +1,99 @@
+name: Cloudflare infra
+
+# Terraform in infra/cloudflare: the lutron-control tunnel, its DNS record and the Access app.
+# Plan on PRs, apply on merge to main. State is in the R2 bucket lutron-terraform-state (S3
+# backend, lockfile locking); Terraform runs here with a scoped Cloudflare API token.
+# Setup and token permissions: infra/cloudflare/README.md.
+on:
+  pull_request:
+    paths: ['infra/cloudflare/**', '.github/workflows/cloudflare.yml']
+  push:
+    branches: [main]
+    paths: ['infra/cloudflare/**', '.github/workflows/cloudflare.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per branch, never cancelled mid-way. Plans and applies on different branches may overlap;
+# the state lock in R2 (-lock-timeout=5m) serialises them. A single shared group would let a
+# later PR plan replace a pending apply on main, since GitHub keeps only one pending run per group.
+concurrency:
+  group: cloudflare-terraform-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: infra/cloudflare
+
+env:
+  TF_IN_AUTOMATION: 'true'
+  TF_INPUT: 'false'
+
+jobs:
+  validate:
+    name: Terraform fmt & validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -recursive -check -diff
+      - run: terraform init -backend=false
+      - run: terraform validate
+
+  plan:
+    name: Terraform plan
+    # Fork PRs get no secrets; they stop at validate.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: validate
+    env:
+      # Only plan and apply get these: an empty TF_VAR_* (e.g. a variable not set yet) is a parse
+      # error, so validate runs without them.
+      AWS_ENDPOINT_URL_S3: https://${{ vars.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_STATE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STATE_SECRET_ACCESS_KEY }}
+      TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      TF_VAR_allowed_emails: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Required secrets and variables are set
+        run: ../../.github/scripts/check-cloudflare-ci-config.sh
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform init
+      - name: terraform plan
+        run: |
+          set -o pipefail
+          terraform plan -lock-timeout=5m -no-color | tee plan.txt
+      - name: Plan summary
+        if: always()
+        run: |
+          {
+            echo '### Terraform plan (infra/cloudflare)'
+            echo '```'
+            if [ -f plan.txt ]; then cat plan.txt; else echo 'plan did not run'; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  apply:
+    name: Terraform apply
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: validate
+    env:
+      # Only plan and apply get these: an empty TF_VAR_* (e.g. a variable not set yet) is a parse
+      # error, so validate runs without them.
+      AWS_ENDPOINT_URL_S3: https://${{ vars.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_STATE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STATE_SECRET_ACCESS_KEY }}
+      TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      TF_VAR_allowed_emails: ${{ secrets.ACCESS_ALLOWED_EMAILS }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Required secrets and variables are set
+        run: ../../.github/scripts/check-cloudflare-ci-config.sh
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform init
+      - run: terraform apply -auto-approve -lock-timeout=5m -no-color

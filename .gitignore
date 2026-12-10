@@ -24,3 +24,10 @@ update.log
 
 # Server state on the LAN host (STATE_DIR)
 state/
+
+# Terraform (infra/cloudflare): state lives in R2, never in the repo.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log

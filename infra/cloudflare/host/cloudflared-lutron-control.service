@@ -1,0 +1,26 @@
+# systemd unit for the lutron-control tunnel, for running cloudflared natively instead of in Docker.
+# Use this OR host/compose.yaml, not both. Its name is deliberately not cloudflared.service, which is
+# what `cloudflared service install` creates (and what WifiHaven's connector may already be).
+#
+#   sudo install -m 644 cloudflared-lutron-control.service /etc/systemd/system/
+#   sudo install -d -m 700 /etc/cloudflared-lutron-control
+#   sudo sh -c 'umask 077; printf "TUNNEL_TOKEN=%s\n" "<token>" > /etc/cloudflared-lutron-control/env'
+#   sudo systemctl daemon-reload && sudo systemctl enable --now cloudflared-lutron-control
+[Unit]
+Description=cloudflared tunnel for lutron-control
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+EnvironmentFile=/etc/cloudflared-lutron-control/env
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20249 run
+Restart=on-failure
+RestartSec=5s
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
