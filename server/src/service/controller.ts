@@ -54,6 +54,9 @@ export interface Status {
     command: Decision['command'];
     gustMph: number | null;
     sustainedMph: number | null;
+    /** Over the restore look-ahead only (rules/decide.ts Decision). */
+    restoreGustMph: number | null;
+    restoreSustainedMph: number | null;
     /** At or above the shutoff thresholds (rules/decide.ts gustOver / sustainedOver). */
     gustOver: boolean;
     sustainedOver: boolean;
@@ -420,6 +423,8 @@ export function createController({
                 command: d.command,
                 gustMph: d.gustMph,
                 sustainedMph: d.sustainedMph,
+                restoreGustMph: d.restoreGustMph,
+                restoreSustainedMph: d.restoreSustainedMph,
                 gustOver: gustOver(d.gustMph, config.wind),
                 sustainedOver: sustainedOver(d.sustainedMph, config.wind),
                 reasons: d.reasons,
