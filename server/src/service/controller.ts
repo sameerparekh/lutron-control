@@ -67,6 +67,8 @@ export interface Status {
     forecastIssuedAt: string | null;
     lastAttemptAt: string | null;
     error: string | null;
+    /** Why earlier forecast sources were skipped in the latest fetch (WindSnapshot.skipped). */
+    skipped: string[];
     measured: { at: string; sustainedMph: number | null; gustMph: number | null } | null;
     /** Why there is no measured wind to judge, if there isn't; null when there is. */
     measuredNote: string | null;
@@ -208,6 +210,9 @@ export function createController({
       weatherError = null;
       const note = measuredNote(snapshot);
       if (note !== null && note !== previousNote) logger.warn({}, note);
+      for (const why of snapshot.skipped) {
+        logger.warn({}, `forecast source skipped, using ${snapshot.source}: ${why}`);
+      }
     } catch (e) {
       weatherError = message(e);
       logger.warn({ err: e }, `weather fetch failed: ${weatherError}`);
@@ -424,6 +429,7 @@ export function createController({
           forecastIssuedAt: snapshot?.forecastIssuedAt ? iso(snapshot.forecastIssuedAt) : null,
           lastAttemptAt: lastAttemptAt ? iso(lastAttemptAt) : null,
           error: weatherError,
+          skipped: snapshot?.skipped ?? [],
           measured: snapshot?.measured
             ? {
                 at: iso(snapshot.measured.at),

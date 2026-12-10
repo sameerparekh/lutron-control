@@ -33,6 +33,11 @@ export interface WindSnapshot {
    * `measured` so a measured gust is never dropped for a newer modelled one; `decide` judges each.
    */
   modelledCurrent: WindReading | null;
+  /**
+   * Why each forecast source tried before `source` was skipped, in order (error messages, with
+   * any API key redacted). Empty when the first source answered.
+   */
+  skipped: string[];
   /** Active wind alerts for the point; null means unknown (the alerts call failed), not "none". */
   alerts: WindAlert[] | null;
 }
@@ -175,23 +180,36 @@ export function createWeatherClient({
 
   type Forecast = Pick<
     WindSnapshot,
-    'source' | 'forecastIssuedAt' | 'sustained' | 'gust' | 'modelledCurrent'
+    'source' | 'forecastIssuedAt' | 'sustained' | 'gust' | 'modelledCurrent' | 'skipped'
   >;
 
   /** OpenSnow (when configured), then NWS, then Open-Meteo; throws only when all fail. */
   async function forecastInOrder(): Promise<Forecast> {
     const failures: unknown[] = [];
+    const skipped = () => failures.map((e) => (e instanceof Error ? e.message : String(e)));
     if (openSnow) {
       try {
         const f = await openSnowForecast();
-        return { source: 'opensnow', forecastIssuedAt: null, ...pick(f), modelledCurrent: null };
+        return {
+          source: 'opensnow',
+          forecastIssuedAt: null,
+          ...pick(f),
+          modelledCurrent: null,
+          skipped: [],
+        };
       } catch (e) {
         failures.push(e);
       }
     }
     try {
       const f = await nwsForecast();
-      return { source: 'nws', forecastIssuedAt: f.updatedAt, ...pick(f), modelledCurrent: null };
+      return {
+        source: 'nws',
+        forecastIssuedAt: f.updatedAt,
+        ...pick(f),
+        modelledCurrent: null,
+        skipped: skipped(),
+      };
     } catch (e) {
       failures.push(e);
     }
@@ -202,6 +220,7 @@ export function createWeatherClient({
         forecastIssuedAt: null,
         ...pick(f),
         modelledCurrent: f.current,
+        skipped: skipped(),
       };
     } catch (e) {
       failures.push(e);

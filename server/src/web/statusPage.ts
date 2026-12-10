@@ -101,6 +101,7 @@ function render(s) {
     '<p>Weather: ' + esc(s.weather.source || 'none yet') + ', fetched ' + ago(s.weather.fetchedAt, s.now) + '; forecast issued ' + ago(s.weather.forecastIssuedAt, s.now) +
     // OpenSnow's API terms require its attribution wherever its data is shown.
     (s.weather.source === 'opensnow' ? ' · <a href="https://opensnow.com">Powered by OpenSnow</a>' : '') + '</p>' +
+    (s.weather.skipped && s.weather.skipped.length ? '<p class="err">Skipped forecast sources: ' + s.weather.skipped.map(esc).join('; ') + '</p>' : '') +
     '<p>Measured at the station: ' +
     (m && (m.sustainedMph !== null || m.gustMph !== null)
       ? 'sustained ' + (m.sustainedMph === null ? 'not reported' : mph(m.sustainedMph) + ' mph') +
