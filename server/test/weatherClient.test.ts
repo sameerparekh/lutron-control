@@ -25,6 +25,7 @@ function fakeNetwork(fail: (url: string) => boolean = () => false) {
     [/\/alerts\/active\?point=40\.015,-105\.2705$/, 'nws-alerts-active.json'],
     [/\/stations\/KBDU\/observations\/latest$/, 'nws-kbdu-latest.json'],
     [/api\.open-meteo\.com\/v1\/forecast\?/, 'open-meteo.json'],
+    [/api\.opensnow\.com\/forecast\//, '../opensnow-docs-shape/opensnow.json'],
   ];
   const fetch: Fetch = async (url, init) => {
     requests.push({ url, userAgent: new Headers(init?.headers).get('user-agent') });
@@ -198,6 +199,103 @@ describe('weather client', () => {
     const w = await client.fetch();
     expect(w.measured).toBeNull();
     expect(w.modelledCurrent?.at).toEqual(new Date('2026-12-09T00:45:00Z'));
+  });
+});
+
+describe('OpenSnow, when a key is configured', () => {
+  const OPENSNOW = { apiKey: 'secret-key-123', elevationFt: 5400 };
+
+  it('is used first, at the configured point and elevation, in mph for 24 hours', async () => {
+    const net = fakeNetwork();
+    const client = createWeatherClient({
+      fetch: net.fetch,
+      clock: now,
+      ...BASE,
+      openSnow: OPENSNOW,
+    });
+    const w = await client.fetch();
+    expect(w.source).toBe('opensnow');
+    const req = net.requests.find((r) => r.url.includes('api.opensnow.com'))!;
+    const url = new URL(req.url);
+    // The API takes lng,lat rounded to 4 decimals.
+    expect(url.pathname).toBe('/forecast/-105.2705,40.0150');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      v: '1',
+      api_key: 'secret-key-123',
+      elev: '5400',
+      units: 'imperial',
+      current: 'true',
+      hours: '24',
+    });
+    // The NWS grid isn't needed while OpenSnow answers; its alerts and KBDU still are.
+    expect(net.requests.some((r) => r.url.includes('/gridpoints/'))).toBe(false);
+    expect(w.alerts).toEqual([]);
+    expect(w.measured?.at).toEqual(new Date('2026-12-09T00:15:00Z'));
+    expect(w.forecastIssuedAt).toBeNull();
+    expect(w.modelledCurrent).toBeNull();
+    expect(w.skipped).toEqual([]);
+  });
+
+  it('turns the current hour and the hourly periods into mph periods with no gap', async () => {
+    const client = createWeatherClient({
+      fetch: fakeNetwork().fetch,
+      clock: now,
+      ...BASE,
+      openSnow: OPENSNOW,
+    });
+    const w = await client.fetch();
+    expect(w.gust).toHaveLength(25);
+    expect(w.gust[0]).toEqual({
+      start: new Date('2026-12-09T00:00:00Z'),
+      end: new Date('2026-12-09T01:00:00Z'),
+      mph: 6,
+    });
+    expect(w.sustained[1]).toEqual({
+      start: new Date('2026-12-09T01:00:00Z'),
+      end: new Date('2026-12-09T02:00:00Z'),
+      mph: 4,
+    });
+  });
+
+  it('falls back to NWS when OpenSnow fails, and says why without the key', async () => {
+    const net = fakeNetwork((url) => url.includes('opensnow'));
+    const client = createWeatherClient({
+      fetch: net.fetch,
+      clock: now,
+      ...BASE,
+      openSnow: OPENSNOW,
+    });
+    const w = await client.fetch();
+    expect(w.source).toBe('nws');
+    expect(w.skipped).toHaveLength(1);
+    expect(w.skipped[0]).toMatch(/api\.opensnow\.com.* answered 503/);
+    expect(w.skipped[0]).not.toContain('secret-key-123');
+  });
+
+  it('keeps the key out of the error when every source fails', async () => {
+    const net = fakeNetwork(
+      (url) =>
+        url.includes('opensnow') || url.includes('/gridpoints/') || url.includes('open-meteo'),
+    );
+    const client = createWeatherClient({
+      fetch: net.fetch,
+      clock: now,
+      ...BASE,
+      openSnow: OPENSNOW,
+    });
+    const err = await client.fetch().then(
+      () => expect.fail('expected a failure'),
+      (e: unknown) => e as Error & { cause: Error[] },
+    );
+    const text = [err.message, ...err.cause.map((c) => c.message)].join('\n');
+    expect(text).toContain('api.opensnow.com');
+    expect(text).not.toContain('secret-key-123');
+  });
+
+  it('is never called without a key', async () => {
+    const net = fakeNetwork();
+    await createWeatherClient({ fetch: net.fetch, clock: now, ...BASE }).fetch();
+    expect(net.requests.some((r) => r.url.includes('opensnow'))).toBe(false);
   });
 });
 

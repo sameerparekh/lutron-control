@@ -45,6 +45,7 @@ function snapshot(o: {
     sustained: o.sustained ?? series(4),
     measured: o.measured === undefined ? { at: at(-20), sustainedMph: 3, gustMph: 6 } : o.measured,
     modelledCurrent: o.modelledCurrent ?? null,
+    skipped: [],
     alerts: o.alerts === undefined ? [] : o.alerts,
   };
 }

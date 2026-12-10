@@ -217,6 +217,35 @@ describe('service loop', () => {
     expect(res.body).toContain('s.schedule.events');
   });
 
+  it('credits OpenSnow on the status page, as its API terms require', async () => {
+    const { app } = await start();
+    const res = await app.inject({ method: 'GET', url: '/' });
+    expect(res.body).toContain("s.weather.source === 'opensnow'");
+    expect(res.body).toContain('Powered by OpenSnow');
+  });
+
+  it('reports which forecast sources were skipped, and why', async () => {
+    const { app } = await start();
+    await controller.tick();
+    expect((await status(app)).weather.skipped).toEqual([]);
+    const res = await app.inject({ method: 'GET', url: '/' });
+    expect(res.body).toContain('s.weather.skipped');
+
+    net.gridDown = true;
+    clock.advanceMs(15 * MINUTE);
+    await controller.tick();
+    const s = await status(app);
+    expect(s.weather.source).toBe('open-meteo');
+    expect(s.weather.skipped).toHaveLength(1);
+    expect(s.weather.skipped[0]).toMatch(/gridpoints.* answered 503/);
+    const warned = () => logs.filter((l) => l.level === 'warn' && /skipped/.test(l.msg)).length;
+    expect(warned()).toBe(1);
+    // Logged when the reason changes, not on every poll.
+    clock.advanceMs(15 * MINUTE);
+    await controller.tick();
+    expect(warned()).toBe(1);
+  });
+
   it('keeps the last schedule it read when a later read fails, and re-reads it hourly', async () => {
     const { app } = await start();
     await controller.tick();

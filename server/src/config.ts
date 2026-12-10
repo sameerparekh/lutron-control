@@ -65,6 +65,21 @@ const EnvSchema = z.object({
    * interval; checked below. The 120 s cap is a sanity ceiling: no weather API needs longer.
    */
   WEATHER_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().positive().max(120).default(15),
+  /**
+   * OpenSnow point-forecast key (partner access: https://opensnow.com/api/). Set = OpenSnow is
+   * the first forecast source, NWS then Open-Meteo the fallbacks; unset or blank = off. Logged at
+   * startup. A secret: only in the local .env, never in the repo.
+   */
+  OPENSNOW_API_KEY: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v ? v : undefined)),
+  /**
+   * Elevation of LATITUDE/LONGITUDE in feet; the OpenSnow API requires it. Required when
+   * OPENSNOW_API_KEY is set (checked below). The ceiling is a sanity check, above Everest.
+   */
+  OPENSNOW_ELEVATION_FT: z.coerce.number().int().min(-1500).max(30_000).optional(),
   /** api.weather.gov rejects requests without an identifying User-Agent. */
   NWS_USER_AGENT: z.string().min(1),
   /** Explicit flag, logged at startup: log decisions without sending commands. */
@@ -149,6 +164,8 @@ export interface WindConfig {
 export interface Config {
   lutron: LutronConnectionConfig & { zoneName: string };
   location: { latitude: number; longitude: number };
+  /** null = OpenSnow off (no OPENSNOW_API_KEY). */
+  openSnow: { apiKey: string; elevationFt: number } | null;
   nwsUserAgent: string;
   observationStation: string;
   weatherRequestTimeoutMs: number;
@@ -206,11 +223,17 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if (stale !== undefined && lookahead !== undefined && stale > lookahead) {
     problems.push('WEATHER_STALE_FAILSAFE_MINUTES: must not exceed WIND_LOOKAHEAD_MINUTES');
   }
+  const openSnowOn = Boolean(env.OPENSNOW_API_KEY?.trim());
+  if (openSnowOn && !env.OPENSNOW_ELEVATION_FT?.trim()) {
+    problems.push('OPENSNOW_ELEVATION_FT: is required when OPENSNOW_API_KEY is set');
+  }
   const timeout = field('WEATHER_REQUEST_TIMEOUT_SECONDS');
   const poll = field('WEATHER_POLL_MINUTES');
-  if (timeout !== undefined && poll !== undefined && 3 * timeout >= poll * 60) {
+  // Sequential calls in the worst case: [OpenSnow,] NWS points, NWS grid, Open-Meteo.
+  const calls = openSnowOn ? 4 : 3;
+  if (timeout !== undefined && poll !== undefined && calls * timeout >= poll * 60) {
     problems.push(
-      'WEATHER_REQUEST_TIMEOUT_SECONDS: three timeouts (points, grid, fallback) must fit in WEATHER_POLL_MINUTES',
+      `WEATHER_REQUEST_TIMEOUT_SECONDS: ${calls === 4 ? 'four timeouts (OpenSnow, points, grid, fallback)' : 'three timeouts (points, grid, fallback)'} must fit in WEATHER_POLL_MINUTES`,
     );
   }
   if (!parsed.success || problems.length > 0) throw new ConfigError(problems);
@@ -222,6 +245,10 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       zoneName: e.LUTRON_ZONE_NAME,
     },
     location: { latitude: e.LATITUDE, longitude: e.LONGITUDE },
+    openSnow:
+      e.OPENSNOW_API_KEY !== undefined && e.OPENSNOW_ELEVATION_FT !== undefined
+        ? { apiKey: e.OPENSNOW_API_KEY, elevationFt: e.OPENSNOW_ELEVATION_FT }
+        : null,
     nwsUserAgent: e.NWS_USER_AGENT,
     observationStation: e.NWS_OBSERVATION_STATION,
     weatherRequestTimeoutMs: e.WEATHER_REQUEST_TIMEOUT_SECONDS * 1000,
