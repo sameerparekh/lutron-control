@@ -227,16 +227,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   below('WIND_ON_SUSTAINED_MPH', 'WIND_OFF_SUSTAINED_MPH');
   below('WEATHER_POLL_MINUTES', 'WEATHER_STALE_FAILSAFE_MINUTES');
   const restoreLookahead = field('WIND_RESTORE_LOOKAHEAD_MINUTES');
-  const fullLookahead = field('WIND_LOOKAHEAD_MINUTES');
-  if (
-    restoreLookahead !== undefined &&
-    fullLookahead !== undefined &&
-    restoreLookahead > fullLookahead
-  ) {
+  const lookahead = field('WIND_LOOKAHEAD_MINUTES');
+  if (restoreLookahead !== undefined && lookahead !== undefined && restoreLookahead > lookahead) {
     problems.push('WIND_RESTORE_LOOKAHEAD_MINUTES: must not exceed WIND_LOOKAHEAD_MINUTES');
   }
   const stale = field('WEATHER_STALE_FAILSAFE_MINUTES');
-  const lookahead = field('WIND_LOOKAHEAD_MINUTES');
   if (stale !== undefined && lookahead !== undefined && stale > lookahead) {
     problems.push('WEATHER_STALE_FAILSAFE_MINUTES: must not exceed WIND_LOOKAHEAD_MINUTES');
   }

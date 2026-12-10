@@ -217,6 +217,16 @@ describe('service loop', () => {
     expect(res.body).toContain('s.schedule.events');
   });
 
+  it('shows the restore-window maxima next to the restore thresholds', async () => {
+    const { app } = await start();
+    await controller.tick();
+    const s = await status(app);
+    expect(s.decision?.restoreGustMph).toEqual(expect.any(Number));
+    expect(s.decision?.restoreSustainedMph).toEqual(expect.any(Number));
+    const res = await app.inject({ method: 'GET', url: '/' });
+    expect(res.body).toContain('d.restoreGustMph');
+  });
+
   it('credits OpenSnow on the status page, as its API terms require', async () => {
     const { app } = await start();
     const res = await app.inject({ method: 'GET', url: '/' });

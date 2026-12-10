@@ -78,9 +78,9 @@ function render(s) {
   // Whether a value reaches a shutoff threshold comes from the server (gustOver / sustainedOver).
   const cls = (over) => (over ? 'over' : '');
   $('wind').innerHTML =
-    '<table><tr><th></th><th class="num">Now considered</th><th class="num">Off at</th><th class="num">Back on below</th></tr>' +
-    '<tr><td>Gust</td><td class="num ' + cls(d.gustOver) + '">' + mph(d.gustMph) + '</td><td class="num">' + t.offGustMph + '</td><td class="num">' + t.onGustMph + '</td></tr>' +
-    '<tr><td>Sustained</td><td class="num ' + cls(d.sustainedOver) + '">' + mph(d.sustainedMph) + '</td><td class="num">' + t.offSustainedMph + '</td><td class="num">' + t.onSustainedMph + '</td></tr></table>' +
+    '<table><tr><th></th><th class="num">Max next ' + t.lookaheadMinutes + ' min</th><th class="num">Off at</th><th class="num">Max next ' + t.restoreLookaheadMinutes + ' min</th><th class="num">Back on below</th></tr>' +
+    '<tr><td>Gust</td><td class="num ' + cls(d.gustOver) + '">' + mph(d.gustMph) + '</td><td class="num">' + t.offGustMph + '</td><td class="num">' + mph(d.restoreGustMph) + '</td><td class="num">' + t.onGustMph + '</td></tr>' +
+    '<tr><td>Sustained</td><td class="num ' + cls(d.sustainedOver) + '">' + mph(d.sustainedMph) + '</td><td class="num">' + t.offSustainedMph + '</td><td class="num">' + mph(d.restoreSustainedMph) + '</td><td class="num">' + t.onSustainedMph + '</td></tr></table>' +
     '<p class="muted">Off: looks ' + t.lookaheadMinutes + ' min ahead; back on: looks ' + t.restoreLookaheadMinutes + ' min ahead; stays off at least ' + t.minOffMinutes + ' min. Assessment: <strong>' + esc(d.assessment || '—') + '</strong></p>' +
     (s.weather.alerts && s.weather.alerts.length
       ? '<p class="over">NWS: ' + s.weather.alerts.map((a) => esc(a.event) + ' ' + time(a.onset) + ' – ' + time(a.ends)).join('; ') + '</p>'

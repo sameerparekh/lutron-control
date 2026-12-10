@@ -28,7 +28,8 @@ export interface DecideInput {
 
 /**
  * windy: at or above a shutoff threshold, an alert, or not enough data to know (fail safe).
- * calm: below every restore threshold, with alerts known to be clear.
+ * calm: below every restore threshold over the restore look-ahead (WIND_RESTORE_LOOKAHEAD_MINUTES),
+ * with nothing at a shutoff threshold over the full look-ahead and alerts known to be clear.
  * between: neither; nothing changes (hysteresis).
  */
 export type Assessment = 'windy' | 'calm' | 'between';
@@ -37,9 +38,12 @@ export interface Decision {
   command: 'off' | 'on' | null;
   hold: Hold | null;
   assessment: Assessment;
-  /** Highest gust and sustained wind considered, in mph; null if unknown. */
+  /** Highest gust and sustained wind over the full look-ahead (judged for shutoff), in mph; null if unknown. */
   gustMph: number | null;
   sustainedMph: number | null;
+  /** The same over the restore look-ahead (judged for turning back on); null if unknown. */
+  restoreGustMph: number | null;
+  restoreSustainedMph: number | null;
   /** Human-readable reasons, shown on the status page and logged. */
   reasons: string[];
   /** The latest server turn-on acted on (turned on, skipped for wind, or missed); persisted. */
@@ -69,6 +73,8 @@ interface Wind {
   assessment: Assessment;
   gustMph: number | null;
   sustainedMph: number | null;
+  restoreGustMph: number | null;
+  restoreSustainedMph: number | null;
   reasons: string[];
 }
 
@@ -79,6 +85,8 @@ function assess(snapshot: WindSnapshot | null, now: Date, c: WindConfig): Wind {
       assessment: 'windy',
       gustMph: null,
       sustainedMph: null,
+      restoreGustMph: null,
+      restoreSustainedMph: null,
       reasons: ['no weather data yet (fail safe)'],
     };
   }
@@ -115,6 +123,19 @@ function assess(snapshot: WindSnapshot | null, now: Date, c: WindConfig): Wind {
   const gustMph = max([forecastGust, ...readings.map((r) => r.gustMph)]);
   const sustainedMph = max([forecastSustained, ...readings.map((r) => r.sustainedMph)]);
 
+  // Restoring looks only WIND_RESTORE_LOOKAHEAD_MINUTES ahead; anything at or above a shutoff
+  // threshold within the full look-ahead is judged windy below, before the restore check.
+  const restoreEnd = new Date(now.getTime() + c.restoreLookaheadMinutes * MINUTE);
+  const restoreGustMph = max([
+    maxInWindow(snapshot.gust, now, restoreEnd),
+    ...readings.map((r) => r.gustMph),
+  ]);
+  const restoreSustainedMph = max([
+    maxInWindow(snapshot.sustained, now, restoreEnd),
+    ...readings.map((r) => r.sustainedMph),
+  ]);
+  const judged = { gustMph, sustainedMph, restoreGustMph, restoreSustainedMph };
+
   if (gustOver(gustMph, c)) {
     unsafe = true;
     reasons.push(`gusts ${gustMph!.toFixed(0)} mph ≥ ${c.offGustMph}`);
@@ -128,35 +149,24 @@ function assess(snapshot: WindSnapshot | null, now: Date, c: WindConfig): Wind {
     unsafe = true;
     reasons.push(`NWS ${active.map((a) => a.event).join(', ')}`);
   }
-  if (unsafe) return { assessment: 'windy', gustMph, sustainedMph, reasons };
+  if (unsafe) return { assessment: 'windy', ...judged, reasons };
 
-  // Restoring looks only WIND_RESTORE_LOOKAHEAD_MINUTES ahead; anything at or above a shutoff
-  // threshold within the full look-ahead was already judged windy above.
-  const restoreEnd = new Date(now.getTime() + c.restoreLookaheadMinutes * MINUTE);
-  const soonGust = max([
-    maxInWindow(snapshot.gust, now, restoreEnd),
-    ...readings.map((r) => r.gustMph),
-  ]);
-  const soonSustained = max([
-    maxInWindow(snapshot.sustained, now, restoreEnd),
-    ...readings.map((r) => r.sustainedMph),
-  ]);
   const calm =
-    soonGust !== null &&
-    soonSustained !== null &&
-    soonGust < c.onGustMph &&
-    soonSustained < c.onSustainedMph &&
+    restoreGustMph !== null &&
+    restoreSustainedMph !== null &&
+    restoreGustMph < c.onGustMph &&
+    restoreSustainedMph < c.onSustainedMph &&
     snapshot.alerts !== null;
   if (calm) {
     const ahead = `next ${c.restoreLookaheadMinutes} min`;
-    return { assessment: 'calm', gustMph, sustainedMph, reasons: [`calm for the ${ahead}`] };
+    return { assessment: 'calm', ...judged, reasons: [`calm for the ${ahead}`] };
   }
   if (snapshot.alerts === null) reasons.push('wind alerts unknown');
   else
     reasons.push(
       `between thresholds (restore once below ${c.onGustMph} gust / ${c.onSustainedMph} sustained for the next ${c.restoreLookaheadMinutes} min)`,
     );
-  return { assessment: 'between', gustMph, sustainedMph, reasons };
+  return { assessment: 'between', ...judged, reasons };
 }
 
 /**
@@ -185,6 +195,8 @@ export function decide({
     assessment: w.assessment,
     gustMph: w.gustMph,
     sustainedMph: w.sustainedMph,
+    restoreGustMph: w.restoreGustMph,
+    restoreSustainedMph: w.restoreSustainedMph,
     reasons: [...w.reasons, ...notes, ...extra],
     serverOnDone,
   });

@@ -212,6 +212,10 @@ describe('decide: turning back on', () => {
     );
     expect(d.command).toBe('on');
     expect(d.assessment).toBe('calm');
+    // Both maxima are reported, so the status page can show what each judgement used.
+    expect(d.gustMph).toBe(17);
+    expect(d.restoreGustMph).toBe(8);
+    expect(d.restoreSustainedMph).toBe(4);
   });
 
   it('still holds when the next hour is above the restore threshold', () => {
