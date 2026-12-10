@@ -233,6 +233,7 @@ describe('OpenSnow, when a key is configured', () => {
     expect(w.measured?.at).toEqual(new Date('2026-12-09T00:15:00Z'));
     expect(w.forecastIssuedAt).toBeNull();
     expect(w.modelledCurrent).toBeNull();
+    expect(w.skipped).toEqual([]);
   });
 
   it('turns the current hour and the hourly periods into mph periods with no gap', async () => {
@@ -256,7 +257,7 @@ describe('OpenSnow, when a key is configured', () => {
     });
   });
 
-  it('falls back to NWS when OpenSnow fails, without the key in the error', async () => {
+  it('falls back to NWS when OpenSnow fails, and says why without the key', async () => {
     const net = fakeNetwork((url) => url.includes('opensnow'));
     const client = createWeatherClient({
       fetch: net.fetch,
@@ -264,7 +265,11 @@ describe('OpenSnow, when a key is configured', () => {
       ...BASE,
       openSnow: OPENSNOW,
     });
-    expect((await client.fetch()).source).toBe('nws');
+    const w = await client.fetch();
+    expect(w.source).toBe('nws');
+    expect(w.skipped).toHaveLength(1);
+    expect(w.skipped[0]).toMatch(/api\.opensnow\.com.* answered 503/);
+    expect(w.skipped[0]).not.toContain('secret-key-123');
   });
 
   it('keeps the key out of the error when every source fails', async () => {
