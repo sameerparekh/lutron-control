@@ -54,36 +54,13 @@ describe('loadConfig', () => {
     expect(loadConfig(REQUIRED).observationStation).toBe('KBDU');
   });
 
-  it('requires three request timeouts (points, grid, then the fallback) to fit in one poll', () => {
+  it('requires three request timeouts (Open-Meteo, then NWS points and grid) to fit in one poll', () => {
     const problems = problemsOf({
       ...REQUIRED,
       WEATHER_POLL_MINUTES: '1',
       WEATHER_REQUEST_TIMEOUT_SECONDS: '20',
     });
     expect(problems).toContain('WEATHER_REQUEST_TIMEOUT_SECONDS');
-  });
-
-  it('leaves OpenSnow off without a key', () => {
-    expect(loadConfig(REQUIRED).openSnow).toBeNull();
-    expect(loadConfig({ ...REQUIRED, OPENSNOW_API_KEY: '' }).openSnow).toBeNull();
-  });
-
-  it('turns OpenSnow on with a key and the elevation its API requires', () => {
-    expect(
-      loadConfig({ ...REQUIRED, OPENSNOW_API_KEY: 'k', OPENSNOW_ELEVATION_FT: '5400' }).openSnow,
-    ).toEqual({ apiKey: 'k', elevationFt: 5400 });
-    expect(problemsOf({ ...REQUIRED, OPENSNOW_API_KEY: 'k' })).toContain('OPENSNOW_ELEVATION_FT');
-    expect(
-      problemsOf({ ...REQUIRED, OPENSNOW_API_KEY: 'k', OPENSNOW_ELEVATION_FT: 'high' }),
-    ).toContain('OPENSNOW_ELEVATION_FT');
-  });
-
-  it('with OpenSnow on, requires four request timeouts to fit in one poll', () => {
-    const env = { ...REQUIRED, WEATHER_POLL_MINUTES: '1', WEATHER_REQUEST_TIMEOUT_SECONDS: '15' };
-    expect(loadConfig(env).weatherRequestTimeoutMs).toBe(15_000);
-    expect(problemsOf({ ...env, OPENSNOW_API_KEY: 'k', OPENSNOW_ELEVATION_FT: '5400' })).toContain(
-      'WEATHER_REQUEST_TIMEOUT_SECONDS',
-    );
   });
 
   it('keeps the restore look-ahead within the shutoff look-ahead', () => {

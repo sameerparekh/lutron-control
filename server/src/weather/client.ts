@@ -9,7 +9,6 @@ import {
   type WindAlert,
 } from './nws.js';
 import { parseOpenMeteo } from './openMeteo.js';
-import { parseOpenSnow } from './openSnow.js';
 import type { WindPeriod, WindReading } from './units.js';
 
 /** The subset of the global fetch the client uses; injected so tests fake the network. */
@@ -20,9 +19,12 @@ export type Fetch = (
 
 /** Everything the rule needs to know about the wind, from whichever source answered. */
 export interface WindSnapshot {
-  source: 'opensnow' | 'nws' | 'open-meteo';
+  source: 'open-meteo' | 'nws';
   fetchedAt: Date;
-  /** When the source issued this forecast; null when the source doesn't say (OpenSnow, Open-Meteo). */
+  /**
+   * When the source issued this forecast: the NWS grid's updateTime, or the initialisation time of
+   * the HRRR run Open-Meteo serves. Null when unknown (Open-Meteo's run metadata didn't answer).
+   */
   forecastIssuedAt: Date | null;
   sustained: WindPeriod[];
   gust: WindPeriod[];
@@ -51,22 +53,19 @@ export interface WeatherClientDeps {
   station: string;
   /** Per-request timeout (config: WEATHER_REQUEST_TIMEOUT_SECONDS). */
   requestTimeoutMs: number;
-  /**
-   * OpenSnow point forecast, tried before NWS; null leaves it off (config: OPENSNOW_API_KEY,
-   * OPENSNOW_ELEVATION_FT). NWS still supplies alerts and the measured wind either way.
-   */
-  openSnow?: { apiKey: string; elevationFt: number } | null;
   /** Makes the abort signal for a request's timeout; injected so tests fire it explicitly. */
   timeoutSignal?: (ms: number) => AbortSignal;
 }
 
 const NWS = 'https://api.weather.gov';
-const OPENSNOW = 'https://api.opensnow.com';
-/** The API's maximum (0-24); with the current hour it covers any WIND_LOOKAHEAD_MINUTES (≤ 24 h). */
-const OPENSNOW_HOURS = 24;
-
-/** Keeps an API key out of error messages, which are logged and shown on the status page. */
-const redact = (url: string) => url.replace(/([?&]api_key=)[^&]*/, '$1REDACTED');
+/**
+ * Open-Meteo model for the primary forecast: NOAA's HRRR, 3 km, a new run every hour
+ * (https://open-meteo.com/en/docs/gfs-api). Chosen 2026-12-11: the NWS grid forecast is issued
+ * about every 12 h and under-called that morning's gusts (11 mph forecast vs 21 measured at KBDU,
+ * which HRRR matched). HRRR is to be replaced by RRFS; if this id stops answering, NWS takes over
+ * and the status page lists why.
+ */
+export const OPEN_METEO_MODEL = 'ncep_hrrr_conus';
 /**
  * Reports to look back through when the latest has no wind value. KBDU reports every 20 min, so
  * 12 cover about 4 h (fixtures/weather/20261209T0214Z/nws-kbdu-recent.json): comfortably more
@@ -81,6 +80,9 @@ const RECENT_OBSERVATIONS = 12;
  */
 const GRID_LOOKUP_TTL_MS = 24 * 3_600_000;
 
+/** Open-Meteo's metadata for the model (fixtures/weather/20261211T2114Z/open-meteo-hrrr-meta.json). */
+const ModelMeta = z.object({ last_run_initialisation_time: z.number().int().positive() });
+
 const Points = z.object({ properties: z.object({ forecastGridData: z.string().url() }) });
 
 export function createWeatherClient({
@@ -90,7 +92,6 @@ export function createWeatherClient({
   userAgent,
   station,
   requestTimeoutMs,
-  openSnow = null,
   timeoutSignal = (ms) => AbortSignal.timeout(ms),
 }: WeatherClientDeps) {
   const point = `${location.latitude},${location.longitude}`;
@@ -101,7 +102,7 @@ export function createWeatherClient({
       ? { 'User-Agent': userAgent, Accept: 'application/geo+json' }
       : {};
     const res = await fetch(url, { headers, signal: timeoutSignal(requestTimeoutMs) });
-    if (!res.ok) throw new Error(`${redact(url)} answered ${res.status}`);
+    if (!res.ok) throw new Error(`${url} answered ${res.status}`);
     return res.json();
   }
 
@@ -119,6 +120,8 @@ export function createWeatherClient({
     }
   }
 
+  const orNull = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
+
   async function openMeteo() {
     const q = new URLSearchParams({
       latitude: String(location.latitude),
@@ -128,26 +131,19 @@ export function createWeatherClient({
       wind_speed_unit: 'mph',
       forecast_days: '2',
       timezone: 'UTC',
+      models: OPEN_METEO_MODEL,
     });
-    return parseOpenMeteo(await getJson(`https://api.open-meteo.com/v1/forecast?${q}`, false));
+    const [forecast, meta] = await Promise.all([
+      getJson(`https://api.open-meteo.com/v1/forecast?${q}`, false).then(parseOpenMeteo),
+      orNull(
+        getJson(`https://api.open-meteo.com/data/${OPEN_METEO_MODEL}/static/meta.json`, false).then(
+          (m) => ModelMeta.parse(m),
+        ),
+      ),
+    ]);
+    const issuedAt = meta ? new Date(meta.last_run_initialisation_time * 1000) : null;
+    return { ...forecast, issuedAt };
   }
-
-  async function openSnowForecast() {
-    if (!openSnow) throw new Error('OpenSnow is off');
-    // The API takes lng,lat rounded to 4 decimals and requires the elevation.
-    const q = new URLSearchParams({
-      v: '1',
-      api_key: openSnow.apiKey,
-      elev: String(openSnow.elevationFt),
-      units: 'imperial',
-      current: 'true',
-      hours: String(OPENSNOW_HOURS),
-    });
-    const at = `${location.longitude.toFixed(4)},${location.latitude.toFixed(4)}`;
-    return parseOpenSnow(await getJson(`${OPENSNOW}/forecast/${at}?${q}`, false));
-  }
-
-  const orNull = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
 
   /** Latest report; if its wind has not passed QC yet, the newest recent one that has a value. */
   async function measuredWind(): Promise<WindReading> {
@@ -168,7 +164,7 @@ export function createWeatherClient({
     async fetch(): Promise<WindSnapshot> {
       const fetchedAt = clock.now();
       // NWS alerts and the measured wind are read whichever source forecasts, so a wind warning
-      // or a measured gust still counts when OpenSnow reads calm.
+      // or a measured gust still counts when the model reads calm.
       const [forecast, measured, alerts] = await Promise.all([
         forecastInOrder(),
         orNull(measuredWind()),
@@ -183,23 +179,21 @@ export function createWeatherClient({
     'source' | 'forecastIssuedAt' | 'sustained' | 'gust' | 'modelledCurrent' | 'skipped'
   >;
 
-  /** OpenSnow (when configured), then NWS, then Open-Meteo; throws only when all fail. */
+  /** Open-Meteo (HRRR), then NWS; throws only when both fail. */
   async function forecastInOrder(): Promise<Forecast> {
     const failures: unknown[] = [];
     const skipped = () => failures.map((e) => (e instanceof Error ? e.message : String(e)));
-    if (openSnow) {
-      try {
-        const f = await openSnowForecast();
-        return {
-          source: 'opensnow',
-          forecastIssuedAt: null,
-          ...pick(f),
-          modelledCurrent: null,
-          skipped: [],
-        };
-      } catch (e) {
-        failures.push(e);
-      }
+    try {
+      const f = await openMeteo();
+      return {
+        source: 'open-meteo',
+        forecastIssuedAt: f.issuedAt,
+        ...pick(f),
+        modelledCurrent: f.current,
+        skipped: [],
+      };
+    } catch (e) {
+      failures.push(e);
     }
     try {
       const f = await nwsForecast();
@@ -208,18 +202,6 @@ export function createWeatherClient({
         forecastIssuedAt: f.updatedAt,
         ...pick(f),
         modelledCurrent: null,
-        skipped: skipped(),
-      };
-    } catch (e) {
-      failures.push(e);
-    }
-    try {
-      const f = await openMeteo();
-      return {
-        source: 'open-meteo',
-        forecastIssuedAt: null,
-        ...pick(f),
-        modelledCurrent: f.current,
         skipped: skipped(),
       };
     } catch (e) {

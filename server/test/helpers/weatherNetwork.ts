@@ -20,16 +20,17 @@ const read = (name: string) => JSON.parse(readFileSync(join(DIR, name), 'utf8'))
 
 /**
  * Fake weather network serving the responses recorded at 2026-12-09T00:52Z. `windScale`
- * multiplies every wind value in the grid forecast and the KBDU observation, so one recording
- * can stand in for a calm or a windy day; `windAlerts` serves the recorded wind-alert sample;
+ * multiplies every wind value in the Open-Meteo and NWS grid forecasts and the KBDU observation,
+ * so one recording can stand in for a calm or a windy day. In the 3 h after the recording time
+ * Open-Meteo's gusts peak at 6.5 mph, so it takes a scale of 4 to pass the default 20 mph shutoff; `windAlerts` serves the recorded wind-alert sample;
  * `down` answers 503 for every request.
  */
 export class WeatherNetwork {
   windScale = 1;
   windAlerts = false;
   down = false;
-  /** Answer 503 for the NWS grid forecast only, so the client falls back to Open-Meteo. */
-  gridDown = false;
+  /** Answer 503 for Open-Meteo only, so the client falls back to the NWS grid. */
+  openMeteoDown = false;
   /** Serve a real KBDU report whose wind had not passed QC yet, and no recent list. */
   observationWithoutWind = false;
   readonly requests: string[] = [];
@@ -40,7 +41,6 @@ export class WeatherNetwork {
     const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
     if (/\/points\//.test(url)) return json(read('nws-points.json'));
     if (/\/gridpoints\//.test(url)) {
-      if (this.gridDown) return new Response('unavailable', { status: 503 });
       const g = read('nws-gridpoints.json');
       for (const k of ['windGust', 'windSpeed'] as const) {
         for (const v of g.properties[k].values) if (v.value !== null) v.value *= this.windScale;
@@ -68,7 +68,18 @@ export class WeatherNetwork {
       }
       return json(o);
     }
-    if (/open-meteo/.test(url)) return json(read('open-meteo.json'));
+    if (/open-meteo/.test(url)) {
+      if (this.openMeteoDown) return new Response('unavailable', { status: 503 });
+      const o = JSON.parse(readFileSync(join(DIR, 'open-meteo.json'), 'utf8')) as {
+        current: Record<'wind_speed_10m' | 'wind_gusts_10m', number>;
+        hourly: Record<'wind_speed_10m' | 'wind_gusts_10m', (number | null)[]>;
+      };
+      for (const k of ['wind_speed_10m', 'wind_gusts_10m'] as const) {
+        o.current[k] *= this.windScale;
+        o.hourly[k] = o.hourly[k].map((v) => (v === null ? v : v * this.windScale));
+      }
+      return json(o);
+    }
     return new Response('not found', { status: 404 });
   };
 }
