@@ -25,6 +25,9 @@ curl -fsS --retry 3 "https://api.open-meteo.com/v1/forecast?latitude=${LAT}&long
 curl -fsS --retry 3 "https://api.open-meteo.com/data/ncep_hrrr_conus/static/meta.json" > "${OUT}/open-meteo-hrrr-meta.json"
 # Observation stations near the point, nearest first, to choose more than KBDU.
 get "$(jq -r .properties.observationStations "${OUT}/nws-points.json")" > "${OUT}/nws-stations-near.json"
+# Citizen (CWOP) weather stations near the point, as findu lists them (HTML; noold=1 drops
+# stations that haven't reported recently). Candidate source for nearby measured wind.
+curl -fsS --retry 3 -A "${UA}" "https://www.findu.com/cgi-bin/wxnear.cgi?lat=${LAT}&lon=${LON}&noold=1" > "${OUT}/findu-wxnear.html"
 # Boulder rarely has a wind alert on the day we record, so also keep the nationwide active wind
 # alerts as a shape sample of a non-empty response.
 get "https://api.weather.gov/alerts/active?event=Wind%20Advisory,High%20Wind%20Warning,High%20Wind%20Watch" > "${OUT}/nws-alerts-wind-sample.json"
