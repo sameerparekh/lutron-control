@@ -71,6 +71,12 @@ const NWS = 'https://api.weather.gov';
  */
 const FINDU = 'http://www.findu.com/cgi-bin/wxnear.cgi';
 /**
+ * Because that request is unencrypted, findu gets the location to two decimals (within about
+ * 0.4 mi, small against NEARBY_STATIONS_RADIUS_MILES) and a generic User-Agent, not
+ * NWS_USER_AGENT, which may carry contact details.
+ */
+const FINDU_USER_AGENT = 'lutron-control (github.com/sameerparekh/lutron-control)';
+/**
  * Open-Meteo model for the primary forecast: NOAA's HRRR, 3 km, a new run every hour
  * (https://open-meteo.com/en/docs/gfs-api). Chosen 2026-12-11: the NWS grid forecast is issued
  * about every 12 h and under-called that morning's gusts (11 mph forecast vs 21 measured at KBDU,
@@ -125,18 +131,21 @@ export function createWeatherClient({
 
   /** The nearby stations' median, or why there is none. Never throws. */
   async function nearbyWind(): Promise<Pick<WindSnapshot, 'nearby' | 'nearbyNote'>> {
-    const q = `lat=${location.latitude}&lon=${location.longitude}&noold=1`;
+    const q = `lat=${location.latitude.toFixed(2)}&lon=${location.longitude.toFixed(2)}&noold=1`;
     try {
       const fetchedAt = clock.now();
-      const html = await (await get(`${FINDU}?${q}`, { 'User-Agent': userAgent })).text();
+      const html = await (await get(`${FINDU}?${q}`, { 'User-Agent': FINDU_USER_AGENT })).text();
       const reports = parseFinduWxNear(html, fetchedAt);
       const nearby = medianNearby(reports, { now: fetchedAt, ...nearbyOptions });
       if (nearby) return { nearby, nearbyNote: null };
       const { radiusMiles, maxAgeMinutes, minStations } = nearbyOptions;
       const n = medianNearby(reports, { now: fetchedAt, ...nearbyOptions, minStations: 1 });
+      const withWind = (n?.stations ?? []).filter(
+        (st) => st.gustMph !== null || st.sustainedMph !== null,
+      ).length;
       return {
         nearby: null,
-        nearbyNote: `findu: ${n?.stations.length ?? 0} stations within ${radiusMiles} mi reported wind in the last ${maxAgeMinutes} min; need at least ${minStations}`,
+        nearbyNote: `findu: ${withWind} stations within ${radiusMiles} mi reported wind in the last ${maxAgeMinutes} min; need at least ${minStations}`,
       };
     } catch (e) {
       return { nearby: null, nearbyNote: `findu: ${e instanceof Error ? e.message : String(e)}` };
