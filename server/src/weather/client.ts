@@ -75,7 +75,7 @@ const FINDU = 'http://www.findu.com/cgi-bin/wxnear.cgi';
  * 0.4 mi, small against NEARBY_STATIONS_RADIUS_MILES) and a generic User-Agent, not
  * NWS_USER_AGENT, which may carry contact details.
  */
-const FINDU_USER_AGENT = 'lutron-control (github.com/sameerparekh/lutron-control)';
+const FINDU_USER_AGENT = 'lutron-control';
 /**
  * Open-Meteo model for the primary forecast: NOAA's HRRR, 3 km, a new run every hour
  * (https://open-meteo.com/en/docs/gfs-api). Chosen 2026-12-11: the NWS grid forecast is issued
@@ -139,13 +139,13 @@ export function createWeatherClient({
       const nearby = medianNearby(reports, { now: fetchedAt, ...nearbyOptions });
       if (nearby) return { nearby, nearbyNote: null };
       const { radiusMiles, maxAgeMinutes, minStations } = nearbyOptions;
-      const n = medianNearby(reports, { now: fetchedAt, ...nearbyOptions, minStations: 1 });
-      const withWind = (n?.stations ?? []).filter(
-        (st) => st.gustMph !== null || st.sustainedMph !== null,
-      ).length;
+      // Each median needs minStations values of its own, so count gusts and sustained apart.
+      const used = medianNearby(reports, { now: fetchedAt, ...nearbyOptions, minStations: 1 });
+      const count = (k: 'gustMph' | 'sustainedMph') =>
+        (used?.stations ?? []).filter((st) => st[k] !== null).length;
       return {
         nearby: null,
-        nearbyNote: `findu: ${withWind} stations within ${radiusMiles} mi reported wind in the last ${maxAgeMinutes} min; need at least ${minStations}`,
+        nearbyNote: `findu: of the stations within ${radiusMiles} mi that reported in the last ${maxAgeMinutes} min, ${count('gustMph')} reported a gust and ${count('sustainedMph')} sustained wind; need at least ${minStations}`,
       };
     } catch (e) {
       return { nearby: null, nearbyNote: `findu: ${e instanceof Error ? e.message : String(e)}` };
