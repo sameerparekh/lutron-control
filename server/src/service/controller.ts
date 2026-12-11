@@ -79,6 +79,22 @@ export interface Status {
     measured: { at: string; sustainedMph: number | null; gustMph: number | null } | null;
     /** Why there is no measured wind to judge, if there isn't; null when there is. */
     measuredNote: string | null;
+    /** Median of the nearby CWOP stations, with the stations it was taken over; null if none. */
+    nearby: {
+      at: string;
+      sustainedMph: number | null;
+      gustMph: number | null;
+      radiusMiles: number;
+      stations: {
+        call: string;
+        distanceMiles: number;
+        at: string;
+        sustainedMph: number | null;
+        gustMph: number | null;
+      }[];
+    } | null;
+    /** Why there is no nearby median, if there isn't. */
+    nearbyNote: string | null;
     alerts: { event: string; onset: string; ends: string }[] | null;
   };
   /** Hourly maxima for the next FORECAST_HOURS hours, from the current hour. */
@@ -493,6 +509,16 @@ export function createController({
               }
             : null,
           measuredNote: measuredNote(snapshot),
+          nearby: snapshot?.nearby
+            ? {
+                at: iso(snapshot.nearby.at),
+                sustainedMph: snapshot.nearby.sustainedMph,
+                gustMph: snapshot.nearby.gustMph,
+                radiusMiles: config.nearby.radiusMiles,
+                stations: snapshot.nearby.stations.map((st) => ({ ...st, at: iso(st.at) })),
+              }
+            : null,
+          nearbyNote: snapshot?.nearbyNote ?? null,
           alerts:
             snapshot?.alerts?.map((a) => ({
               event: a.event,

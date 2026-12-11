@@ -8,6 +8,7 @@ import {
   hasWind,
   type WindAlert,
 } from './nws.js';
+import { medianNearby, parseFinduWxNear, type NearbyWind } from './findu.js';
 import { parseOpenMeteo } from './openMeteo.js';
 import type { WindPeriod, WindReading } from './units.js';
 
@@ -35,6 +36,10 @@ export interface WindSnapshot {
    * `measured` so a measured gust is never dropped for a newer modelled one; `decide` judges each.
    */
   modelledCurrent: WindReading | null;
+  /** Median wind of the CWOP stations near the location (weather/findu.ts); null if none to use. */
+  nearby: NearbyWind | null;
+  /** Why `nearby` is null (findu failed, or too few stations reported); null when it isn't. */
+  nearbyNote: string | null;
   /**
    * Why each forecast source tried before `source` was skipped, in order (error messages, with
    * any API key redacted). Empty when the first source answered.
@@ -53,11 +58,24 @@ export interface WeatherClientDeps {
   station: string;
   /** Per-request timeout (config: WEATHER_REQUEST_TIMEOUT_SECONDS). */
   requestTimeoutMs: number;
+  /** Which nearby stations count (config: NEARBY_STATIONS_*). */
+  nearby: { radiusMiles: number; maxAgeMinutes: number; minStations: number };
   /** Makes the abort signal for a request's timeout; injected so tests fire it explicitly. */
   timeoutSignal?: (ms: number) => AbortSignal;
 }
 
 const NWS = 'https://api.weather.gov';
+/**
+ * Plain http: findu's https server sends an incomplete certificate chain (curl error 60 when
+ * recording, 2026-12-11), so a verifying client can't use it.
+ */
+const FINDU = 'http://www.findu.com/cgi-bin/wxnear.cgi';
+/**
+ * Because that request is unencrypted, findu gets the location to two decimals (within about
+ * 0.4 mi, small against NEARBY_STATIONS_RADIUS_MILES) and a generic User-Agent, not
+ * NWS_USER_AGENT, which may carry contact details.
+ */
+const FINDU_USER_AGENT = 'lutron-control';
 /**
  * Open-Meteo model for the primary forecast: NOAA's HRRR, 3 km, a new run every hour
  * (https://open-meteo.com/en/docs/gfs-api). Chosen 2026-12-11: the NWS grid forecast is issued
@@ -92,18 +110,46 @@ export function createWeatherClient({
   userAgent,
   station,
   requestTimeoutMs,
+  nearby: nearbyOptions,
   timeoutSignal = (ms) => AbortSignal.timeout(ms),
 }: WeatherClientDeps) {
   const point = `${location.latitude},${location.longitude}`;
   let grid: { url: string; lookedUpAt: number } | undefined;
 
+  async function get(url: string, headers: Record<string, string>): Promise<Response> {
+    const res = await fetch(url, { headers, signal: timeoutSignal(requestTimeoutMs) });
+    if (!res.ok) throw new Error(`${url} answered ${res.status}`);
+    return res;
+  }
+
   async function getJson(url: string, nws: boolean): Promise<unknown> {
     const headers: Record<string, string> = nws
       ? { 'User-Agent': userAgent, Accept: 'application/geo+json' }
       : {};
-    const res = await fetch(url, { headers, signal: timeoutSignal(requestTimeoutMs) });
-    if (!res.ok) throw new Error(`${url} answered ${res.status}`);
-    return res.json();
+    return (await get(url, headers)).json();
+  }
+
+  /** The nearby stations' median, or why there is none. Never throws. */
+  async function nearbyWind(): Promise<Pick<WindSnapshot, 'nearby' | 'nearbyNote'>> {
+    const q = `lat=${location.latitude.toFixed(2)}&lon=${location.longitude.toFixed(2)}&noold=1`;
+    try {
+      const fetchedAt = clock.now();
+      const html = await (await get(`${FINDU}?${q}`, { 'User-Agent': FINDU_USER_AGENT })).text();
+      const reports = parseFinduWxNear(html, fetchedAt);
+      const nearby = medianNearby(reports, { now: fetchedAt, ...nearbyOptions });
+      if (nearby) return { nearby, nearbyNote: null };
+      const { radiusMiles, maxAgeMinutes, minStations } = nearbyOptions;
+      // Each median needs minStations values of its own, so count gusts and sustained apart.
+      const used = medianNearby(reports, { now: fetchedAt, ...nearbyOptions, minStations: 1 });
+      const count = (k: 'gustMph' | 'sustainedMph') =>
+        (used?.stations ?? []).filter((st) => st[k] !== null).length;
+      return {
+        nearby: null,
+        nearbyNote: `findu: of the stations within ${radiusMiles} mi that reported in the last ${maxAgeMinutes} min, ${count('gustMph')} reported a gust and ${count('sustainedMph')} sustained wind; need at least ${minStations}`,
+      };
+    } catch (e) {
+      return { nearby: null, nearbyNote: `findu: ${e instanceof Error ? e.message : String(e)}` };
+    }
   }
 
   async function nwsForecast() {
@@ -163,12 +209,13 @@ export function createWeatherClient({
       const fetchedAt = clock.now();
       // NWS alerts and the measured wind are read whichever source forecasts, so a wind warning
       // or a measured gust still counts when the model reads calm.
-      const [forecast, measured, alerts] = await Promise.all([
+      const [forecast, measured, alerts, nearby] = await Promise.all([
         forecastInOrder(),
         orNull(measuredWind()),
         orNull(getJson(`${NWS}/alerts/active?point=${point}`, true).then(parseNwsAlerts)),
+        nearbyWind(),
       ]);
-      return { fetchedAt, ...forecast, measured, alerts };
+      return { fetchedAt, ...forecast, measured, alerts, ...nearby };
     },
   };
 

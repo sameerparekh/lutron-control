@@ -92,6 +92,7 @@ function render(s) {
     .join('');
 
   const m = s.weather.measured;
+  const n = s.weather.nearby;
   $('meta').innerHTML =
     '<p>Lutron schedule window (read from the bridge): ' + (s.schedule.open ? 'open' + (s.schedule.closesAt ? ', closes ' + time(s.schedule.closesAt) : '') : 'closed' + (s.schedule.opensAt ? ', opens ' + time(s.schedule.opensAt) : ', and no event turns the outlet on')) + '</p>' +
     (s.schedule.events.length
@@ -108,7 +109,15 @@ function render(s) {
         ', gust ' + (m.gustMph === null ? 'not reported' : mph(m.gustMph) + ' mph') + ', ' + ago(m.at, s.now)
       : 'none') +
     '</p>' +
-    (s.weather.measuredNote ? '<p class="muted">' + esc(s.weather.measuredNote) + '</p>' : '');
+    (s.weather.measuredNote ? '<p class="muted">' + esc(s.weather.measuredNote) + '</p>' : '') +
+    '<p>Nearby home weather stations: ' +
+    (n
+      ? 'median of ' + n.stations.length + ' within ' + n.radiusMiles + ' mi: sustained ' + (n.sustainedMph === null ? 'not reported' : mph(n.sustainedMph) + ' mph') +
+        ', gust ' + (n.gustMph === null ? 'not reported' : mph(n.gustMph) + ' mph') + ', oldest report ' + ago(n.at, s.now)
+      : 'none') +
+    '</p>' +
+    (n ? '<p class="muted">' + n.stations.map((st) => esc(st.call) + ' ' + st.distanceMiles + ' mi: ' + mph(st.sustainedMph) + '/' + mph(st.gustMph)).join('; ') + ' (sustained/gust mph)</p>' : '') +
+    (s.weather.nearbyNote ? '<p class="muted">' + esc(s.weather.nearbyNote) + '</p>' : '');
 
   $('log').innerHTML = s.log.length
     ? s.log.map((e) => '<tr><td>' + time(e.at) + '</td><td>' + esc(e.trigger) + '</td><td>' + (e.assessment ? esc(e.assessment) + ' (' + mph(e.gustMph) + '/' + mph(e.sustainedMph) + ')' : '—') + '</td><td>' +

@@ -16,6 +16,7 @@ const BASE = {
   userAgent: UA,
   station: 'KBDU',
   requestTimeoutMs: 15_000,
+  nearby: { radiusMiles: 5, maxAgeMinutes: 20, minStations: 3 },
 };
 
 /** Fake network: serves the recorded responses by URL, and records every request. */
@@ -30,6 +31,10 @@ function fakeNetwork(fail: (url: string) => boolean = () => false) {
     [
       /api\.open-meteo\.com\/data\/ncep_hrrr_conus\/static\/meta\.json$/,
       '../20261211T2114Z/open-meteo-hrrr-meta.json',
+    ],
+    [
+      /^http:\/\/www\.findu\.com\/cgi-bin\/wxnear\.cgi\?lat=40\.0[12]&lon=-105\.27&noold=1$/,
+      '../20261211T2130Z/findu-wxnear.html',
     ],
   ];
   const fetch: Fetch = async (url, init) => {
@@ -254,6 +259,83 @@ describe('weather client', () => {
     const w = await client.fetch();
     expect(w.measured).toBeNull();
     expect(w.modelledCurrent?.at).toEqual(new Date('2026-12-09T00:45:00Z'));
+  });
+});
+
+describe('nearby citizen weather stations (findu)', () => {
+  it('reads the median of the stations near the location, whichever source forecasts', async () => {
+    const net = fakeNetwork();
+    const w = await createWeatherClient({ fetch: net.fetch, clock: now, ...BASE }).fetch();
+    // Plain http: findu's https server sends an incomplete certificate chain.
+    expect(
+      net.requests.some((r) => r.url.startsWith('http://www.findu.com/cgi-bin/wxnear.cgi')),
+    ).toBe(true);
+    // The 7 stations within 5 mi in findu-wxnear.html (see nearby.test.ts).
+    expect(w.nearby).toMatchObject({ gustMph: 14, sustainedMph: 4 });
+    expect(w.nearby!.stations).toHaveLength(7);
+    // Dated from the fetch: GW0194's report was 14:46 old.
+    expect(w.nearby!.at).toEqual(new Date(now.now().getTime() - (14 * 60 + 46) * 1000));
+    const nws = await createWeatherClient({
+      fetch: fakeNetwork(openMeteoDown).fetch,
+      clock: now,
+      ...BASE,
+    }).fetch();
+    expect(nws.source).toBe('nws');
+    expect(nws.nearby).toMatchObject({ gustMph: 14 });
+  });
+
+  it('tells findu only a rounded location and a generic User-Agent, since it is plain http', async () => {
+    const net = fakeNetwork();
+    await createWeatherClient({ fetch: net.fetch, clock: now, ...BASE }).fetch();
+    const req = net.requests.find((r) => r.url.includes('findu.com'))!;
+    // Two decimals: within about 0.4 mi, small against the 5 mi radius.
+    expect(new URL(req.url).searchParams.get('lon')).toBe('-105.27');
+    expect(req.userAgent).toBe('lutron-control');
+  });
+
+  it('uses the configured radius and minimum station count', async () => {
+    const net = fakeNetwork();
+    const nearby = { radiusMiles: 1.5, maxAgeMinutes: 20, minStations: 3 };
+    const w = await createWeatherClient({ fetch: net.fetch, clock: now, ...BASE, nearby }).fetch();
+    expect(w.nearby).toBeNull();
+    expect(w.nearbyNote).toMatch(
+      /within 1\.5 mi.*2 reported a gust and 2 sustained wind.*at least 3/,
+    );
+  });
+
+  it('counts gusts and sustained winds apart in the note, as the medians do', async () => {
+    // Within 2 mi: EW8078, FW1714, FW9328. Blank FW1714's speed and FW9328's gust: every station
+    // reports something, but only 2 gusts and 2 sustained winds, so neither median is taken.
+    const html = readFileSync(
+      join(import.meta.dirname, 'fixtures/weather/20261211T2130Z/findu-wxnear.html'),
+      'utf8',
+    )
+      .replace('<td>59</td><td>4</td><td>14</td>', '<td>59</td><td></td><td>14</td>')
+      .replace('<td>60</td><td>6</td><td>19</td>', '<td>60</td><td>6</td><td></td>');
+    const net = fakeNetwork();
+    const fetch: Fetch = async (url, init) =>
+      url.includes('findu.com') ? new Response(html) : net.fetch(url, init);
+    const nearby = { radiusMiles: 2, maxAgeMinutes: 20, minStations: 3 };
+    const w = await createWeatherClient({ fetch, clock: now, ...BASE, nearby }).fetch();
+    expect(w.nearby).toBeNull();
+    expect(w.nearbyNote).toMatch(/2 reported a gust and 2 sustained wind; need at least 3/);
+  });
+
+  it('carries on without them, and says why, when findu fails', async () => {
+    const net = fakeNetwork((url) => url.includes('findu.com'));
+    const w = await createWeatherClient({ fetch: net.fetch, clock: now, ...BASE }).fetch();
+    expect(w.source).toBe('open-meteo');
+    expect(w.nearby).toBeNull();
+    expect(w.nearbyNote).toMatch(/findu.*503/);
+  });
+
+  it('has no note when the median was read', async () => {
+    const w = await createWeatherClient({
+      fetch: fakeNetwork().fetch,
+      clock: now,
+      ...BASE,
+    }).fetch();
+    expect(w.nearbyNote).toBeNull();
   });
 });
 

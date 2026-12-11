@@ -46,6 +46,32 @@ describe('loadConfig', () => {
     });
   });
 
+  it('reads nearby stations within 5 mi, reported in the last 20 min, at least 3 of them', () => {
+    expect(loadConfig(REQUIRED).nearby).toEqual({
+      radiusMiles: 5,
+      maxAgeMinutes: 20,
+      minStations: 3,
+    });
+    expect(
+      loadConfig({
+        ...REQUIRED,
+        NEARBY_STATIONS_RADIUS_MILES: '2.5',
+        NEARBY_STATIONS_MAX_AGE_MINUTES: '30',
+        NEARBY_STATIONS_MIN_COUNT: '5',
+      }).nearby,
+    ).toEqual({ radiusMiles: 2.5, maxAgeMinutes: 30, minStations: 5 });
+  });
+
+  it('rejects a nearby radius or station count that would read no stations', () => {
+    const problems = problemsOf({
+      ...REQUIRED,
+      NEARBY_STATIONS_RADIUS_MILES: '0',
+      NEARBY_STATIONS_MIN_COUNT: '0',
+    });
+    expect(problems).toContain('NEARBY_STATIONS_RADIUS_MILES');
+    expect(problems).toContain('NEARBY_STATIONS_MIN_COUNT');
+  });
+
   it('reads the weather request timeout, defaulting to 15 seconds', () => {
     expect(loadConfig(REQUIRED).weatherRequestTimeoutMs).toBe(15_000);
     expect(

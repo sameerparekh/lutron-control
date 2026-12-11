@@ -76,6 +76,7 @@ async function start(extra: Record<string, string> = {}, port?: number) {
     userAgent: config.nwsUserAgent,
     station: config.observationStation,
     requestTimeoutMs: config.weatherRequestTimeoutMs,
+    nearby: config.nearby,
   });
   controller = createController({
     config,
@@ -227,6 +228,43 @@ describe('service loop', () => {
     expect(s.decision?.restoreSustainedMph).toEqual(expect.any(Number));
     const res = await app.inject({ method: 'GET', url: '/' });
     expect(res.body).toContain('d.restoreGustMph');
+  });
+
+  it("shows the nearby stations' median and the stations behind it", async () => {
+    const { app } = await start();
+    await controller.tick();
+    const s = await status(app);
+    // findu-wxnear.html (2026-12-11T21:30Z): 7 stations within the default 5 mi.
+    expect(s.weather.nearby).toMatchObject({ gustMph: 14, sustainedMph: 4, radiusMiles: 5 });
+    expect(s.weather.nearby!.stations).toHaveLength(7);
+    expect(s.weather.nearby!.stations[0]).toEqual({
+      call: 'EW8078',
+      distanceMiles: 1,
+      at: expect.any(String),
+      sustainedMph: 0,
+      gustMph: 8,
+    });
+    expect(s.weather.nearbyNote).toBeNull();
+    const res = await app.inject({ method: 'GET', url: '/' });
+    expect(res.body).toContain('s.weather.nearby');
+  });
+
+  it("turns the outlet off on the nearby stations' median when the forecast is below the threshold", async () => {
+    await start();
+    net.nearbyScale = 2; // median gust 28, sustained 8; the unscaled forecast peaks at 18
+    await controller.tick();
+    expect(bridge.levels.get(ZONE)).toBe(0);
+    expect(controller.status().decision?.reasons.join('; ')).toMatch(/gusts 28 mph ≥ 20/);
+  });
+
+  it('carries on without nearby stations, and says why, when findu is down', async () => {
+    const { app } = await start();
+    net.nearbyDown = true;
+    await controller.tick();
+    const s = await status(app);
+    expect(s.weather.source).toBe('open-meteo');
+    expect(s.weather.nearby).toBeNull();
+    expect(s.weather.nearbyNote).toMatch(/findu/);
   });
 
   it('reports which forecast sources were skipped, and why', async () => {
