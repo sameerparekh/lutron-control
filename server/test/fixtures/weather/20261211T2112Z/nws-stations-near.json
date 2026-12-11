@@ -1,8 +1,0 @@
-{
-    "correlationId": "602ba6c",
-    "title": "Redirect",
-    "type": "https://api.weather.gov/problems/GridpointRedirect",
-    "status": 301,
-    "detail": "The requested data can be found here: /gridpoints/BOU/54,75/stations",
-    "instance": "https://api.weather.gov/requests/602ba6c"
-}
