@@ -116,7 +116,7 @@ describe('decide: turning off', () => {
     expect(decide(input({ snapshot: snapshot({ modelledCurrent }) })).command).toBe('off');
   });
 
-  it("turns off on the nearby stations' median gust or sustained wind", () => {
+  it("turns off on the nearby stations' percentile gust or sustained wind", () => {
     const nearby = (gustMph: number, sustainedMph: number, ageMin = 5) => ({
       at: at(-ageMin),
       gustMph,
@@ -126,13 +126,13 @@ describe('decide: turning off', () => {
     expect(decide(input({ snapshot: snapshot({ nearby: nearby(20, 5) }) })).command).toBe('off');
     expect(decide(input({ snapshot: snapshot({ nearby: nearby(10, 15) }) })).command).toBe('off');
     expect(decide(input({ snapshot: snapshot({ nearby: nearby(19, 14) }) })).command).toBeNull();
-    // Like any reading, an old median stops counting after WIND_MEASURED_MAX_AGE_MINUTES (90).
+    // Like any reading, an old percentile stops counting after WIND_MEASURED_MAX_AGE_MINUTES (90).
     expect(
       decide(input({ snapshot: snapshot({ nearby: nearby(30, 20, 91) }) })).command,
     ).toBeNull();
   });
 
-  it('keeps the outlet off while the nearby median is above the restore thresholds', () => {
+  it('keeps the outlet off while the nearby percentile is above the restore thresholds', () => {
     const hold = { since: at(-120) };
     const nearby = { at: at(-5), gustMph: 16, sustainedMph: 5, stations: [] };
     const d = decide(input({ outletOn: false, hold, snapshot: snapshot({ nearby }) }));

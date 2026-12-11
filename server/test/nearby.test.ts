@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { medianNearby, parseFinduWxNear } from '../src/weather/findu.js';
+import { parseFinduWxNear, percentileNearby } from '../src/weather/findu.js';
 
 /**
  * findu's list of CWOP stations near the repo's sample point (40.015, -105.2705), recorded
@@ -66,15 +66,16 @@ describe('parseFinduWxNear', () => {
   });
 });
 
-describe('medianNearby', () => {
+describe('percentileNearby', () => {
   const reports = parseFinduWxNear(HTML, FETCHED);
-  const opts = { now: FETCHED, radiusMiles: 5, maxAgeMinutes: 20, minStations: 3 };
+  const opts = { now: FETCHED, radiusMiles: 5, maxAgeMinutes: 20, minStations: 3, percentile: 75 };
 
-  it('takes the median gust and sustained wind of the stations within the radius', () => {
-    // Within 5 mi: 7 stations. Gusts 6 8 12 14 14 19 26 → 14; sustained 0 2 3 4 6 6 15 → 4.
-    const m = medianNearby(reports, opts)!;
-    expect(m.gustMph).toBe(14);
-    expect(m.sustainedMph).toBe(4);
+  it('takes the 75th-percentile gust and sustained wind of the stations within the radius', () => {
+    // Within 5 mi: 7 stations. Nearest rank: ceil(0.75 × 7) = 6th value.
+    // Gusts 6 8 12 14 14 19 26 → 19; sustained 0 2 3 4 6 6 15 → 6.
+    const m = percentileNearby(reports, opts)!;
+    expect(m.gustMph).toBe(19);
+    expect(m.sustainedMph).toBe(6);
     expect(m.stations.map((s) => s.call)).toEqual([
       'EW8078',
       'FW1714',
@@ -88,38 +89,50 @@ describe('medianNearby', () => {
     expect(m.at).toEqual(new Date(FETCHED.getTime() - (14 * 60 + 46) * SEC));
   });
 
+  it('takes the configured percentile', () => {
+    // 50th: ceil(3.5) = 4th value, the median. 100th: the highest.
+    expect(percentileNearby(reports, { ...opts, percentile: 50 })).toMatchObject({
+      gustMph: 14,
+      sustainedMph: 4,
+    });
+    expect(percentileNearby(reports, { ...opts, percentile: 100 })).toMatchObject({
+      gustMph: 26,
+      sustainedMph: 15,
+    });
+  });
+
   it('leaves out reports older than the age limit', () => {
-    // GW0194 (14:46 old) drops out: gusts 8 12 14 14 19 26, sustained 0 3 4 6 6 15.
-    const m = medianNearby(reports, { ...opts, maxAgeMinutes: 10 })!;
+    // GW0194 (14:46 old) drops out: gusts 8 12 14 14 19 26, sustained 0 3 4 6 6 15;
+    // ceil(0.75 × 6) = 5th value.
+    const m = percentileNearby(reports, { ...opts, maxAgeMinutes: 10 })!;
     expect(m.stations.map((s) => s.call)).not.toContain('GW0194');
-    // An even count takes the higher middle value, so a tie leans towards wind (fail safe).
-    expect(m.gustMph).toBe(14);
+    expect(m.gustMph).toBe(19);
     expect(m.sustainedMph).toBe(6);
   });
 
   it('needs at least the minimum number of stations', () => {
-    // Within 2 mi: EW8078, FW1714, FW9328. Gusts 8 14 19 → 14; sustained 0 4 6 → 4.
-    expect(medianNearby(reports, { ...opts, radiusMiles: 2 })).toMatchObject({
-      gustMph: 14,
-      sustainedMph: 4,
+    // Within 2 mi: EW8078, FW1714, FW9328. Gusts 8 14 19 → 19; sustained 0 4 6 → 6.
+    expect(percentileNearby(reports, { ...opts, radiusMiles: 2 })).toMatchObject({
+      gustMph: 19,
+      sustainedMph: 6,
     });
-    expect(medianNearby(reports, { ...opts, radiusMiles: 1.5 })).toBeNull();
+    expect(percentileNearby(reports, { ...opts, radiusMiles: 1.5 })).toBeNull();
   });
 
-  it('takes each median over the stations that report that value', () => {
+  it('takes each percentile over the stations that report that value', () => {
     const blank = parseFinduWxNear(
       HTML.replace('<td>59</td><td>0</td><td>8</td>', '<td>59</td><td>0</td><td></td>'),
       FETCHED,
     );
-    // EW8078's gust missing: gusts 6 12 14 14 19 26 → 14 (higher middle); sustained unchanged.
-    const m = medianNearby(blank, opts)!;
-    expect(m.gustMph).toBe(14);
-    expect(m.sustainedMph).toBe(4);
-    // With too few gusts left, the gust is unknown while the sustained median still counts.
+    // EW8078's gust missing: gusts 6 12 14 14 19 26 → 5th value, 19; sustained unchanged.
+    const m = percentileNearby(blank, opts)!;
+    expect(m.gustMph).toBe(19);
+    expect(m.sustainedMph).toBe(6);
+    // With too few gusts left, the gust is unknown while the sustained wind still counts.
     const fewGusts = parseFinduWxNear(
       HTML.replace(/(<td>\d+<\/td><td>\d+<\/td>)<td>\d+<\/td>/g, '$1<td></td>'),
       FETCHED,
     );
-    expect(medianNearby(fewGusts, opts)).toMatchObject({ gustMph: null, sustainedMph: 4 });
+    expect(percentileNearby(fewGusts, opts)).toMatchObject({ gustMph: null, sustainedMph: 6 });
   });
 });

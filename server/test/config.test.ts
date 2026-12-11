@@ -46,11 +46,12 @@ describe('loadConfig', () => {
     });
   });
 
-  it('reads nearby stations within 5 mi, reported in the last 20 min, at least 3 of them', () => {
+  it('reads nearby stations within 5 mi, reported in the last 20 min, at least 3, at the 75th percentile', () => {
     expect(loadConfig(REQUIRED).nearby).toEqual({
       radiusMiles: 5,
       maxAgeMinutes: 20,
       minStations: 3,
+      percentile: 75,
     });
     expect(
       loadConfig({
@@ -58,8 +59,9 @@ describe('loadConfig', () => {
         NEARBY_STATIONS_RADIUS_MILES: '2.5',
         NEARBY_STATIONS_MAX_AGE_MINUTES: '30',
         NEARBY_STATIONS_MIN_COUNT: '5',
+        NEARBY_STATIONS_PERCENTILE: '50',
       }).nearby,
-    ).toEqual({ radiusMiles: 2.5, maxAgeMinutes: 30, minStations: 5 });
+    ).toEqual({ radiusMiles: 2.5, maxAgeMinutes: 30, minStations: 5, percentile: 50 });
   });
 
   it('rejects a nearby radius or station count that would read no stations', () => {
@@ -67,7 +69,12 @@ describe('loadConfig', () => {
       ...REQUIRED,
       NEARBY_STATIONS_RADIUS_MILES: '0',
       NEARBY_STATIONS_MIN_COUNT: '0',
+      NEARBY_STATIONS_PERCENTILE: '0',
     });
+    expect(problems).toContain('NEARBY_STATIONS_PERCENTILE');
+    expect(problemsOf({ ...REQUIRED, NEARBY_STATIONS_PERCENTILE: '101' })).toContain(
+      'NEARBY_STATIONS_PERCENTILE',
+    );
     expect(problems).toContain('NEARBY_STATIONS_RADIUS_MILES');
     expect(problems).toContain('NEARBY_STATIONS_MIN_COUNT');
   });
