@@ -23,7 +23,7 @@ export interface WindSnapshot {
   fetchedAt: Date;
   /**
    * When the source issued this forecast: the NWS grid's updateTime, or the initialisation time of
-   * the HRRR run Open-Meteo serves. Null when unknown (Open-Meteo's run metadata didn't answer).
+   * the HRRR run Open-Meteo serves (if that can't be read, Open-Meteo isn't used).
    */
   forecastIssuedAt: Date | null;
   sustained: WindPeriod[];
@@ -133,16 +133,14 @@ export function createWeatherClient({
       timezone: 'UTC',
       models: OPEN_METEO_MODEL,
     });
+    // Both must answer: without the run time a stalled run would go unnoticed, so NWS takes over.
     const [forecast, meta] = await Promise.all([
       getJson(`https://api.open-meteo.com/v1/forecast?${q}`, false).then(parseOpenMeteo),
-      orNull(
-        getJson(`https://api.open-meteo.com/data/${OPEN_METEO_MODEL}/static/meta.json`, false).then(
-          (m) => ModelMeta.parse(m),
-        ),
+      getJson(`https://api.open-meteo.com/data/${OPEN_METEO_MODEL}/static/meta.json`, false).then(
+        (m) => ModelMeta.parse(m),
       ),
     ]);
-    const issuedAt = meta ? new Date(meta.last_run_initialisation_time * 1000) : null;
-    return { ...forecast, issuedAt };
+    return { ...forecast, issuedAt: new Date(meta.last_run_initialisation_time * 1000) };
   }
 
   /** Latest report; if its wind has not passed QC yet, the newest recent one that has a value. */

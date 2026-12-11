@@ -35,7 +35,7 @@ export class WeatherNetwork {
   down = false;
   /** Answer 503 for Open-Meteo only, so the client falls back to the NWS grid. */
   openMeteoDown = false;
-  /** Serve a real KBDU report whose wind had not passed QC yet, and no recent list. */
+  /** Serve a real KBDU report with no decoded wind and no METAR, and no recent list. */
   observationWithoutWind = false;
   readonly requests: string[] = [];
 
@@ -61,9 +61,12 @@ export class WeatherNetwork {
     if (this.observationWithoutWind && /\/observations/.test(url)) {
       if (!/\/latest/.test(url)) return new Response('unavailable', { status: 503 });
       const recent = JSON.parse(readFileSync(RECENT, 'utf8')) as {
-        features: { properties: { windSpeed: { value: number | null } } }[];
+        features: { properties: { windSpeed: { value: number | null }; rawMessage: string } }[];
       };
-      return json(recent.features.find((f) => f.properties.windSpeed.value === null));
+      // With its METAR removed too, as in the recorded 2026-12-11T19:55Z report.
+      const report = recent.features.find((f) => f.properties.windSpeed.value === null)!;
+      report.properties.rawMessage = '';
+      return json(report);
     }
     if (/\/observations\/latest/.test(url)) {
       const o = read('nws-kbdu-latest.json');

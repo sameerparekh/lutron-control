@@ -50,8 +50,32 @@ export function parseNwsGrid(raw: unknown): NwsGrid {
 
 const Quantity = z.object({ unitCode: z.string(), value: z.number().nullable() });
 const Observation = z.object({
-  properties: z.object({ timestamp: Instant, windSpeed: Quantity, windGust: Quantity }),
+  properties: z.object({
+    timestamp: Instant,
+    windSpeed: Quantity,
+    windGust: Quantity,
+    rawMessage: z.string().nullable().optional(),
+  }),
 });
+
+/**
+ * The METAR wind group: direction (or VRB), speed, optional gust, unit, e.g. "22015G18KT"
+ * (KBDU reports in fixtures/weather/20261211T2114Z/nws-kbdu-recent.json). The METAR is in the
+ * report as soon as it is published; NWS's decoded windSpeed/windGust can lag it by half an hour.
+ */
+const METAR_WIND = /\s(?:\d{3}|VRB)(\d{2,3})(?:G(\d{2,3}))?(KT|MPS)\s/;
+/** METAR units as the WMO codes toMph knows. */
+const METAR_UNIT = { KT: 'wmoUnit:kn', MPS: 'wmoUnit:m_s-1' } as const;
+
+function metarWind(raw: string | null | undefined): Omit<WindReading, 'at'> | null {
+  const m = METAR_WIND.exec(` ${raw ?? ''} `);
+  if (!m) return null;
+  const unit = METAR_UNIT[m[3] as keyof typeof METAR_UNIT];
+  return {
+    sustainedMph: toMph(Number(m[1]), unit),
+    gustMph: m[2] === undefined ? null : toMph(Number(m[2]), unit),
+  };
+}
 
 const mphOf = (q: z.infer<typeof Quantity>) =>
   q.value === null ? null : toMph(q.value, q.unitCode);
@@ -80,13 +104,17 @@ export function parseNwsRecentObservations(raw: unknown): WindReading | null {
 /** A report counts as measured wind if either value is present, so a gust is never dropped. */
 export const hasWind = (r: WindReading): boolean => r.sustainedMph !== null || r.gustMph !== null;
 
-/** `stations/{id}/observations/latest` response → measured wind. */
+/**
+ * `stations/{id}/observations/latest` response → measured wind. Decoded values win; a value NWS
+ * has not decoded yet comes from the report's METAR.
+ */
 export function parseNwsObservation(raw: unknown): WindReading {
   const p = Observation.parse(raw).properties;
+  const metar = metarWind(p.rawMessage);
   return {
     at: new Date(p.timestamp),
-    sustainedMph: mphOf(p.windSpeed),
-    gustMph: mphOf(p.windGust),
+    sustainedMph: mphOf(p.windSpeed) ?? metar?.sustainedMph ?? null,
+    gustMph: mphOf(p.windGust) ?? metar?.gustMph ?? null,
   };
 }
 
