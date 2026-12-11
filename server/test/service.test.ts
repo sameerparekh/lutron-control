@@ -126,6 +126,7 @@ describe('service loop', () => {
   it('turns the outlet off when the wind is over the threshold, and says why', async () => {
     const { app } = await start();
     net.windScale = 4;
+    net.nearbyScale = 0.25; // nearby stays at its unscaled gust 19, so the forecast's 26 is the max
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
     const s = await status(app);

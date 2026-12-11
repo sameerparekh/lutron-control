@@ -8,7 +8,7 @@ import {
   hasWind,
   type WindAlert,
 } from './nws.js';
-import { medianNearby, parseFinduWxNear, type NearbyWind } from './findu.js';
+import { percentileNearby, parseFinduWxNear, type NearbyWind } from './findu.js';
 import { parseOpenMeteo } from './openMeteo.js';
 import type { WindPeriod, WindReading } from './units.js';
 
@@ -36,7 +36,7 @@ export interface WindSnapshot {
    * `measured` so a measured gust is never dropped for a newer modelled one; `decide` judges each.
    */
   modelledCurrent: WindReading | null;
-  /** Median wind of the CWOP stations near the location (weather/findu.ts); null if none to use. */
+  /** Percentile wind (NEARBY_STATIONS_PERCENTILE) of the CWOP stations near the location (weather/findu.ts); null if none to use. */
   nearby: NearbyWind | null;
   /** Why `nearby` is null (findu failed, or too few stations reported); null when it isn't. */
   nearbyNote: string | null;
@@ -59,7 +59,7 @@ export interface WeatherClientDeps {
   /** Per-request timeout (config: WEATHER_REQUEST_TIMEOUT_SECONDS). */
   requestTimeoutMs: number;
   /** Which nearby stations count (config: NEARBY_STATIONS_*). */
-  nearby: { radiusMiles: number; maxAgeMinutes: number; minStations: number };
+  nearby: { radiusMiles: number; maxAgeMinutes: number; minStations: number; percentile: number };
   /** Makes the abort signal for a request's timeout; injected so tests fire it explicitly. */
   timeoutSignal?: (ms: number) => AbortSignal;
 }
@@ -129,18 +129,18 @@ export function createWeatherClient({
     return (await get(url, headers)).json();
   }
 
-  /** The nearby stations' median, or why there is none. Never throws. */
+  /** The nearby stations' percentile wind, or why there is none. Never throws. */
   async function nearbyWind(): Promise<Pick<WindSnapshot, 'nearby' | 'nearbyNote'>> {
     const q = `lat=${location.latitude.toFixed(2)}&lon=${location.longitude.toFixed(2)}&noold=1`;
     try {
       const fetchedAt = clock.now();
       const html = await (await get(`${FINDU}?${q}`, { 'User-Agent': FINDU_USER_AGENT })).text();
       const reports = parseFinduWxNear(html, fetchedAt);
-      const nearby = medianNearby(reports, { now: fetchedAt, ...nearbyOptions });
+      const nearby = percentileNearby(reports, { now: fetchedAt, ...nearbyOptions });
       if (nearby) return { nearby, nearbyNote: null };
       const { radiusMiles, maxAgeMinutes, minStations } = nearbyOptions;
-      // Each median needs minStations values of its own, so count gusts and sustained apart.
-      const used = medianNearby(reports, { now: fetchedAt, ...nearbyOptions, minStations: 1 });
+      // Each percentile needs minStations values of its own, so count gusts and sustained apart.
+      const used = percentileNearby(reports, { now: fetchedAt, ...nearbyOptions, minStations: 1 });
       const count = (k: 'gustMph' | 'sustainedMph') =>
         (used?.stations ?? []).filter((st) => st[k] !== null).length;
       return {
