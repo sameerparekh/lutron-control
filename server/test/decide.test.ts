@@ -33,6 +33,7 @@ function snapshot(o: {
   sustained?: WindPeriod[];
   measured?: WindReading | null;
   modelledCurrent?: WindReading | null;
+  nearby?: WindSnapshot['nearby'];
   alerts?: WindAlert[] | null;
   fetchedAt?: Date;
   forecastIssuedAt?: Date | null;
@@ -45,6 +46,8 @@ function snapshot(o: {
     sustained: o.sustained ?? series(4),
     measured: o.measured === undefined ? { at: at(-20), sustainedMph: 3, gustMph: 6 } : o.measured,
     modelledCurrent: o.modelledCurrent ?? null,
+    nearby: o.nearby ?? null,
+    nearbyNote: null,
     skipped: [],
     alerts: o.alerts === undefined ? [] : o.alerts,
   };
@@ -111,6 +114,31 @@ describe('decide: turning off', () => {
   it('turns off on a modelled current gust too', () => {
     const modelledCurrent = { at: at(-10), sustainedMph: 5, gustMph: 21 };
     expect(decide(input({ snapshot: snapshot({ modelledCurrent }) })).command).toBe('off');
+  });
+
+  it("turns off on the nearby stations' median gust or sustained wind", () => {
+    const nearby = (gustMph: number, sustainedMph: number, ageMin = 5) => ({
+      at: at(-ageMin),
+      gustMph,
+      sustainedMph,
+      stations: [],
+    });
+    expect(decide(input({ snapshot: snapshot({ nearby: nearby(20, 5) }) })).command).toBe('off');
+    expect(decide(input({ snapshot: snapshot({ nearby: nearby(10, 15) }) })).command).toBe('off');
+    expect(decide(input({ snapshot: snapshot({ nearby: nearby(19, 14) }) })).command).toBeNull();
+    // Like any reading, an old median stops counting after WIND_MEASURED_MAX_AGE_MINUTES (90).
+    expect(
+      decide(input({ snapshot: snapshot({ nearby: nearby(30, 20, 91) }) })).command,
+    ).toBeNull();
+  });
+
+  it('keeps the outlet off while the nearby median is above the restore thresholds', () => {
+    const hold = { since: at(-120) };
+    const nearby = { at: at(-5), gustMph: 16, sustainedMph: 5, stations: [] };
+    const d = decide(input({ outletOn: false, hold, snapshot: snapshot({ nearby }) }));
+    expect(d.assessment).toBe('between');
+    expect(d.command).toBeNull();
+    expect(d.restoreGustMph).toBe(16);
   });
 
   it('turns off for a wind alert in effect now or starting within the look-ahead', () => {

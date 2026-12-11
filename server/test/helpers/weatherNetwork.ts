@@ -9,6 +9,8 @@ const HRRR_META = join(
 );
 /** Recent KBDU reports recorded at 02:14Z; one (23:55Z) has no wind value. */
 const RECENT = join(import.meta.dirname, '../fixtures/weather/20261209T0214Z/nws-kbdu-recent.json');
+/** CWOP stations near the sample point, as findu listed them at 2026-12-11T21:30Z. */
+const FINDU = join(import.meta.dirname, '../fixtures/weather/20261211T2130Z/findu-wxnear.html');
 const WIND_SAMPLE = join(
   import.meta.dirname,
   '../fixtures/weather/20261209T0053Z/nws-alerts-wind-sample.json',
@@ -35,6 +37,10 @@ export class WeatherNetwork {
   down = false;
   /** Answer 503 for Open-Meteo only, so the client falls back to the NWS grid. */
   openMeteoDown = false;
+  /** Answer 503 for findu's nearby-stations list only. */
+  nearbyDown = false;
+  /** Multiplies the nearby stations' wind on top of windScale, to make only them windy. */
+  nearbyScale = 1;
   /** Serve a real KBDU report with no decoded wind and no METAR, and no recent list. */
   observationWithoutWind = false;
   readonly requests: string[] = [];
@@ -74,6 +80,17 @@ export class WeatherNetwork {
         if (o.properties[k].value !== null) o.properties[k].value *= this.windScale;
       }
       return json(o);
+    }
+    if (/findu\.com\/cgi-bin\/wxnear\.cgi/.test(url)) {
+      if (this.nearbyDown) return new Response('unavailable', { status: 503 });
+      // Scale the speed and gust cells (the two after temperature) of every station row.
+      const scale = this.windScale * this.nearbyScale;
+      const html = readFileSync(FINDU, 'utf8').replace(
+        /(<\/td><td>[A-Z]{1,2}<\/td><td>[\d:]+ <\/td><td>-?\d+<\/td>)<td>(\d+)<\/td><td>(\d+)<\/td>/g,
+        (_m, head: string, speed: string, gust: string) =>
+          `${head}<td>${Number(speed) * scale}</td><td>${Number(gust) * scale}</td>`,
+      );
+      return new Response(html, { status: 200 });
     }
     if (/open-meteo/.test(url)) {
       if (this.openMeteoDown) return new Response('unavailable', { status: 503 });
