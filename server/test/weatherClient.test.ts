@@ -69,18 +69,21 @@ describe('weather client', () => {
     expect(w.forecastIssuedAt).toEqual(new Date('2026-12-11T19:00:00Z'));
   });
 
-  it('still forecasts when the run metadata cannot be read, with the run time unknown', async () => {
+  it('falls back to NWS when the HRRR run time cannot be read, and says why', async () => {
+    // Without the run time a stalled run would go unnoticed, so the forecast isn't used.
     const net = fakeNetwork((url) => url.includes('/static/meta.json'));
     const w = await createWeatherClient({ fetch: net.fetch, clock: now, ...BASE }).fetch();
-    expect(w.source).toBe('open-meteo');
-    expect(w.forecastIssuedAt).toBeNull();
+    expect(w.source).toBe('nws');
+    expect(w.skipped[0]).toMatch(/meta\.json answered 503/);
   });
 
   it('reads the recorded HRRR response', async () => {
     const fetch: Fetch = async (url) =>
       url.includes('open-meteo.com/v1/forecast')
         ? new Response(readFileSync(join(HRRR, 'open-meteo.json'), 'utf8'))
-        : new Response('unavailable', { status: 503 });
+        : url.includes('/static/meta.json')
+          ? new Response(readFileSync(join(HRRR, 'open-meteo-hrrr-meta.json'), 'utf8'))
+          : new Response('unavailable', { status: 503 });
     const clock = new TestClock('2026-12-11T21:14:00Z');
     const w = await createWeatherClient({ fetch, clock, ...BASE }).fetch();
     expect(w.source).toBe('open-meteo');

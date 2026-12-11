@@ -3,6 +3,10 @@ import { join } from 'node:path';
 import type { Fetch } from '../../src/weather/client.js';
 
 const DIR = join(import.meta.dirname, '../fixtures/weather/20261209T0052Z');
+const HRRR_META = join(
+  import.meta.dirname,
+  '../fixtures/weather/20261211T2114Z/open-meteo-hrrr-meta.json',
+);
 /** Recent KBDU reports recorded at 02:14Z; one (23:55Z) has no wind value. */
 const RECENT = join(import.meta.dirname, '../fixtures/weather/20261209T0214Z/nws-kbdu-recent.json');
 const WIND_SAMPLE = join(
@@ -70,6 +74,12 @@ export class WeatherNetwork {
     }
     if (/open-meteo/.test(url)) {
       if (this.openMeteoDown) return new Response('unavailable', { status: 503 });
+      if (/\/static\/meta\.json$/.test(url)) {
+        // The recorded HRRR metadata, with its run time moved to this recording's hour.
+        const meta = JSON.parse(readFileSync(HRRR_META, 'utf8')) as Record<string, unknown>;
+        meta.last_run_initialisation_time = Date.parse('2026-12-09T00:00:00Z') / 1000;
+        return json(meta);
+      }
       const o = JSON.parse(readFileSync(join(DIR, 'open-meteo.json'), 'utf8')) as {
         current: Record<'wind_speed_10m' | 'wind_gusts_10m', number>;
         hourly: Record<'wind_speed_10m' | 'wind_gusts_10m', (number | null)[]>;
