@@ -21,7 +21,10 @@ export type Fetch = (
 export interface WindSnapshot {
   source: 'open-meteo' | 'nws';
   fetchedAt: Date;
-  /** When the source issued this forecast; null when the source doesn't say (Open-Meteo). */
+  /**
+   * When the source issued this forecast: the NWS grid's updateTime, or the initialisation time of
+   * the HRRR run Open-Meteo serves. Null when unknown (Open-Meteo's run metadata didn't answer).
+   */
   forecastIssuedAt: Date | null;
   sustained: WindPeriod[];
   gust: WindPeriod[];
@@ -77,6 +80,9 @@ const RECENT_OBSERVATIONS = 12;
  */
 const GRID_LOOKUP_TTL_MS = 24 * 3_600_000;
 
+/** Open-Meteo's metadata for the model (fixtures/weather/20261211T2114Z/open-meteo-hrrr-meta.json). */
+const ModelMeta = z.object({ last_run_initialisation_time: z.number().int().positive() });
+
 const Points = z.object({ properties: z.object({ forecastGridData: z.string().url() }) });
 
 export function createWeatherClient({
@@ -114,6 +120,8 @@ export function createWeatherClient({
     }
   }
 
+  const orNull = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
+
   async function openMeteo() {
     const q = new URLSearchParams({
       latitude: String(location.latitude),
@@ -125,10 +133,17 @@ export function createWeatherClient({
       timezone: 'UTC',
       models: OPEN_METEO_MODEL,
     });
-    return parseOpenMeteo(await getJson(`https://api.open-meteo.com/v1/forecast?${q}`, false));
+    const [forecast, meta] = await Promise.all([
+      getJson(`https://api.open-meteo.com/v1/forecast?${q}`, false).then(parseOpenMeteo),
+      orNull(
+        getJson(`https://api.open-meteo.com/data/${OPEN_METEO_MODEL}/static/meta.json`, false).then(
+          (m) => ModelMeta.parse(m),
+        ),
+      ),
+    ]);
+    const issuedAt = meta ? new Date(meta.last_run_initialisation_time * 1000) : null;
+    return { ...forecast, issuedAt };
   }
-
-  const orNull = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
 
   /** Latest report; if its wind has not passed QC yet, the newest recent one that has a value. */
   async function measuredWind(): Promise<WindReading> {
@@ -172,7 +187,7 @@ export function createWeatherClient({
       const f = await openMeteo();
       return {
         source: 'open-meteo',
-        forecastIssuedAt: null,
+        forecastIssuedAt: f.issuedAt,
         ...pick(f),
         modelledCurrent: f.current,
         skipped: [],
