@@ -6,6 +6,8 @@ import { createWeatherClient, OPEN_METEO_MODEL, type Fetch } from '../src/weathe
 
 const DIR = join(import.meta.dirname, 'fixtures/weather/20261209T0052Z');
 const body = (name: string) => readFileSync(join(DIR, name), 'utf8');
+/** Recorded 2026-12-11T21:14Z with the HRRR query the client sends, and the model's run metadata. */
+const HRRR = join(import.meta.dirname, 'fixtures/weather/20261211T2114Z');
 
 const LOCATION = { latitude: 40.015, longitude: -105.2705 };
 const UA = 'lutron-control test';
@@ -25,6 +27,10 @@ function fakeNetwork(fail: (url: string) => boolean = () => false) {
     [/\/alerts\/active\?point=40\.015,-105\.2705$/, 'nws-alerts-active.json'],
     [/\/stations\/KBDU\/observations\/latest$/, 'nws-kbdu-latest.json'],
     [/api\.open-meteo\.com\/v1\/forecast\?/, 'open-meteo.json'],
+    [
+      /api\.open-meteo\.com\/data\/ncep_hrrr_conus\/static\/meta\.json$/,
+      '../20261211T2114Z/open-meteo-hrrr-meta.json',
+    ],
   ];
   const fetch: Fetch = async (url, init) => {
     requests.push({ url, userAgent: new Headers(init?.headers).get('user-agent') });
@@ -53,8 +59,37 @@ describe('weather client', () => {
     expect(w.alerts).toEqual([]);
     expect(w.measured?.at).toEqual(new Date('2026-12-09T00:15:00Z'));
     expect(w.modelledCurrent?.at).toEqual(new Date('2026-12-09T00:45:00Z'));
-    expect(w.forecastIssuedAt).toBeNull();
     expect(w.skipped).toEqual([]);
+  });
+
+  it('dates the forecast by the HRRR run it came from, so a stale run fails safe', async () => {
+    const net = fakeNetwork();
+    const w = await createWeatherClient({ fetch: net.fetch, clock: now, ...BASE }).fetch();
+    // last_run_initialisation_time 1797015600 in open-meteo-hrrr-meta.json.
+    expect(w.forecastIssuedAt).toEqual(new Date('2026-12-11T19:00:00Z'));
+  });
+
+  it('still forecasts when the run metadata cannot be read, with the run time unknown', async () => {
+    const net = fakeNetwork((url) => url.includes('/static/meta.json'));
+    const w = await createWeatherClient({ fetch: net.fetch, clock: now, ...BASE }).fetch();
+    expect(w.source).toBe('open-meteo');
+    expect(w.forecastIssuedAt).toBeNull();
+  });
+
+  it('reads the recorded HRRR response', async () => {
+    const fetch: Fetch = async (url) =>
+      url.includes('open-meteo.com/v1/forecast')
+        ? new Response(readFileSync(join(HRRR, 'open-meteo.json'), 'utf8'))
+        : new Response('unavailable', { status: 503 });
+    const clock = new TestClock('2026-12-11T21:14:00Z');
+    const w = await createWeatherClient({ fetch, clock, ...BASE }).fetch();
+    expect(w.source).toBe('open-meteo');
+    expect(w.modelledCurrent).toEqual({
+      at: new Date('2026-12-11T21:00:00Z'),
+      sustainedMph: 8.1,
+      gustMph: 22.1,
+    });
+    expect(w.gust.length).toBeGreaterThan(24);
   });
 
   it('reads an hourly gust as the maximum over the hour before its time', async () => {
