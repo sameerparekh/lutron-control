@@ -8,6 +8,16 @@ import { parseOpenMeteo } from '../src/weather/openMeteo.js';
 /** Real responses recorded by scripts/record-weather-fixtures.sh on 2026-12-09 00:52Z. */
 const DIR = join(import.meta.dirname, 'fixtures/weather/20261209T0052Z');
 const fixture = (name: string): unknown => JSON.parse(readFileSync(join(DIR, name), 'utf8'));
+/** KBDU reports recorded 2026-12-11 21:14Z: several have wind in the METAR but not decoded yet. */
+const RECENT = JSON.parse(
+  readFileSync(
+    join(import.meta.dirname, 'fixtures/weather/20261211T2114Z/nws-kbdu-recent.json'),
+    'utf8',
+  ),
+) as { features: { properties: { timestamp: string } }[] };
+const report = (timestamp: string) =>
+  RECENT.features.find((f) => f.properties.timestamp === timestamp)!;
+const KT = 1852 / 1609.344;
 
 describe('toMph', () => {
   it('converts the units NWS and Open-Meteo report', () => {
@@ -129,6 +139,42 @@ describe('parseNwsObservation', () => {
       sustainedMph: expect.closeTo(11.16 / 1.609344, 6),
       gustMph: null,
     });
+  });
+
+  it('reads the wind from the METAR when NWS has not decoded it yet', () => {
+    // 20:15Z: windSpeed and windGust null; rawMessage "... 27016G21KT ...".
+    expect(parseNwsObservation(report('2026-12-11T20:15:00+00:00'))).toEqual({
+      at: new Date('2026-12-11T20:15:00Z'),
+      sustainedMph: expect.closeTo(16 * KT, 6),
+      gustMph: expect.closeTo(21 * KT, 6),
+    });
+  });
+
+  it('keeps a decoded value and fills only what is missing from the METAR', () => {
+    // 17:55Z: windGust 33.48 km/h decoded, windSpeed null; rawMessage "... 22015G18KT ...".
+    expect(parseNwsObservation(report('2026-12-11T17:55:00+00:00'))).toEqual({
+      at: new Date('2026-12-11T17:55:00Z'),
+      sustainedMph: expect.closeTo(15 * KT, 6),
+      gustMph: expect.closeTo(33.48 / 1.609344, 6),
+    });
+  });
+
+  it('keeps nothing when neither the decoded values nor the METAR have wind', () => {
+    // 19:55Z: no decoded wind and an empty rawMessage.
+    expect(parseNwsObservation(report('2026-12-11T19:55:00+00:00'))).toMatchObject({
+      sustainedMph: null,
+      gustMph: null,
+    });
+  });
+
+  it('reads a calm METAR as zero and a report without a gust group as no gust', () => {
+    // 16:55Z: "19006KT", windSpeed 11.16 km/h decoded.
+    expect(parseNwsObservation(report('2026-12-11T16:55:00+00:00')).gustMph).toBeNull();
+    const calm = structuredClone(report('2026-12-11T20:15:00+00:00')) as unknown as {
+      properties: { rawMessage: string };
+    };
+    calm.properties.rawMessage = 'KBDU 112015Z AUTO 00000KT 10SM CLR 16/M11 A2956';
+    expect(parseNwsObservation(calm)).toMatchObject({ sustainedMph: 0, gustMph: null });
   });
 });
 

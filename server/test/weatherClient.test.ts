@@ -69,18 +69,21 @@ describe('weather client', () => {
     expect(w.forecastIssuedAt).toEqual(new Date('2026-12-11T19:00:00Z'));
   });
 
-  it('still forecasts when the run metadata cannot be read, with the run time unknown', async () => {
+  it('falls back to NWS when the HRRR run time cannot be read, and says why', async () => {
+    // Without the run time a stalled run would go unnoticed, so the forecast isn't used.
     const net = fakeNetwork((url) => url.includes('/static/meta.json'));
     const w = await createWeatherClient({ fetch: net.fetch, clock: now, ...BASE }).fetch();
-    expect(w.source).toBe('open-meteo');
-    expect(w.forecastIssuedAt).toBeNull();
+    expect(w.source).toBe('nws');
+    expect(w.skipped[0]).toMatch(/meta\.json answered 503/);
   });
 
   it('reads the recorded HRRR response', async () => {
     const fetch: Fetch = async (url) =>
       url.includes('open-meteo.com/v1/forecast')
         ? new Response(readFileSync(join(HRRR, 'open-meteo.json'), 'utf8'))
-        : new Response('unavailable', { status: 503 });
+        : url.includes('/static/meta.json')
+          ? new Response(readFileSync(join(HRRR, 'open-meteo-hrrr-meta.json'), 'utf8'))
+          : new Response('unavailable', { status: 503 });
     const clock = new TestClock('2026-12-11T21:14:00Z');
     const w = await createWeatherClient({ fetch, clock, ...BASE }).fetch();
     expect(w.source).toBe('open-meteo');
@@ -257,13 +260,19 @@ describe('weather client', () => {
 describe('measured wind when the latest KBDU report has no wind value', () => {
   // Recorded 2026-12-09T02:14Z. NWS publishes a KBDU report before its wind passes QC, so
   // /observations/latest can carry windSpeed null (seen live at 02:08Z for the 01:35Z report).
-  // The 23:55Z report in this recording is such a record; it stands in for /latest here.
+  // The 23:55Z report in this recording is such a record; it stands in for /latest here, with
+  // its METAR removed, as in the recorded 2026-12-11T19:55Z report (empty rawMessage).
   const REC = join(import.meta.dirname, 'fixtures/weather/20261209T0214Z');
   const rec = (name: string) => readFileSync(join(REC, name), 'utf8');
   const recent = JSON.parse(rec('nws-kbdu-recent.json')) as {
-    features: { properties: { timestamp: string; windSpeed: { value: number | null } } }[];
+    features: {
+      properties: { timestamp: string; windSpeed: { value: number | null }; rawMessage: string };
+    }[];
   };
-  const noWind = recent.features.find((f) => f.properties.windSpeed.value === null)!;
+  const noWind = structuredClone(
+    recent.features.find((f) => f.properties.windSpeed.value === null)!,
+  );
+  noWind.properties.rawMessage = '';
 
   function network(listUp: boolean) {
     const requests: string[] = [];
@@ -316,9 +325,14 @@ describe('measured wind when the latest KBDU report has no wind value', () => {
     // From the recorded 01:35Z report, with its wind moved to the gust field: some stations
     // report a gust while the sustained value is still pending QC.
     const r = recent.features[0]! as unknown as {
-      properties: { windSpeed: { value: number | null }; windGust: { value: number | null } };
+      properties: {
+        windSpeed: { value: number | null };
+        windGust: { value: number | null };
+        rawMessage: string;
+      };
     };
     const gustOnly = structuredClone(r);
+    gustOnly.properties.rawMessage = '';
     gustOnly.properties.windGust.value = 40;
     gustOnly.properties.windSpeed.value = null;
     const requests: string[] = [];
