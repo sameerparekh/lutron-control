@@ -35,7 +35,10 @@ export function parseOpenMeteo(raw: unknown): OpenMeteoWind {
     r.hourly.time.flatMap((t, i) => {
       const v = r.hourly[key][i];
       if (v === null || v === undefined) return [];
-      const start = instant(t, r.utc_offset_seconds);
+      const at = instant(t, r.utc_offset_seconds);
+      // A gust is the maximum over the hour before its time; a speed is the value at its time
+      // (https://open-meteo.com/en/docs/gfs-api), held for the hour after it.
+      const start = key === 'wind_gusts_10m' ? new Date(at.getTime() - HOUR_MS) : at;
       return [
         { start, end: new Date(start.getTime() + HOUR_MS), mph: toMph(v, r.hourly_units[key]) },
       ];

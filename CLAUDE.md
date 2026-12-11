@@ -7,7 +7,7 @@ Context for AI coding agents (and humans) working in this repo. `AGENTS.md` is a
 A small server on the home LAN that acts as a local client of a **Lutron Caséta** system. Its first feature: turn off the outlet that powers the outdoor inflatable Christmas decorations (the tallest is 20 ft) when wind in Boulder is forecast or measured above a threshold, and turn it back on when it is calm again.
 
 - Talks to the Caséta Smart Bridge over **LEAP** (JSON over TLS, port 8081), authenticated with a client certificate obtained once by pairing (press the bridge's button). No Lutron cloud.
-- Wind comes from the **National Weather Service API** (gridded `windGust` / `windSpeed` forecast, active alerts, KBDU observations), with **Open-Meteo** as a fallback.
+- Wind forecast comes from **Open-Meteo's HRRR model** (3 km, hourly runs), with the **National Weather Service** gridded forecast as the fallback; NWS active alerts and KBDU observations are always read.
 - Runs in Docker on a machine on the same LAN as the bridge.
 - The full plan, with the research behind it, is [`docs/plan.md`](docs/plan.md).
 

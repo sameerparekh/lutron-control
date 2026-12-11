@@ -18,13 +18,13 @@ Sources: [pylutron-caseta](https://github.com/gurumitts/pylutron-caseta) (Home A
 
 ## Wind
 
-- **OpenSnow** (optional, first when `OPENSNOW_API_KEY` is set): `GET api.opensnow.com/forecast/{lng},{lat}?v=1&api_key&elev&units=imperial&current=true&hours=24` ([docs](https://opensnow.com/api/routes/forecast_:point__GET.html)); `forecast_current` plus `forecast_hourly` `wind_speed` / `wind_gust_speed` in mi/h. Added 2026-12-10 at the owner's request: the owner reported that OpenSnow showed no wind at the house, matching conditions outside. Partner key only ([access](https://opensnow.com/api/)); its terms require "Powered by OpenSnow" where the data is shown. NWS alerts and KBDU are still read, so a wind warning or a measured gust still turns the outlet off. The response carries no unit field, so the parser relies on the documented mi/h for `units=imperial`; a real response is to be recorded (#14) before the key goes live.
+- **Open-Meteo, HRRR model** (first; `models=ncep_hrrr_conus`, [docs](https://open-meteo.com/en/docs/gfs-api)): NOAA's 3 km HRRR, a new run every hour; hourly `wind_gusts_10m` (maximum over the preceding hour) and `wind_speed_10m` in mph. Made primary 2026-12-11: the NWS grid forecast is issued about every 12 h (so the 720 min stale fail-safe tripped every cycle) and under-called that morning's gusts (11 mph forecast; KBDU measured 21, which HRRR matched, checked from plex). HRRR is due to be replaced by RRFS; if the model id stops answering, NWS takes over and the status page lists why. OpenSnow was considered (2026-12-10) but its API is partner-only and the key was declined.
 - **NWS API** (`api.weather.gov`): no key, `User-Agent` required, unpublished rate limits.
   - `/points/{lat},{lon}` → BOU grid (cache; re-check daily).
   - `forecastGridData` → `windGust` / `windSpeed` time series with a unit field (read it; don't assume km/h).
   - `/alerts/active?point=…` → Wind Advisory, High Wind Watch/Warning.
   - KBDU latest observation → measured wind.
-- **Open-Meteo** last fallback: hourly `wind_gusts_10m`, `wind_speed_10m` in mph.
+  - The grid forecast is the fallback when Open-Meteo fails; alerts and KBDU are always read.
 
 ## Rule
 

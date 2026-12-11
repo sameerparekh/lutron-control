@@ -141,6 +141,8 @@ describe('service loop', () => {
 
   it('leaves the outlet alone between thresholds', async () => {
     const { app } = await start();
+    // The recorded NWS grid sits between the restore and shutoff thresholds.
+    net.openMeteoDown = true;
     await controller.tick();
     expect(commands()).toHaveLength(0);
     expect((await status(app)).decision).toMatchObject({ assessment: 'between', command: null });
@@ -636,7 +638,7 @@ describe('service loop', () => {
     expect(s.forecast.length).toBe(12);
     expect(s.forecast[0]).toMatchObject({ start: '2026-12-09T00:00:00.000Z' });
     expect(s.weather).toMatchObject({
-      source: 'nws',
+      source: 'open-meteo',
       error: null,
       fetchedAt: '2026-12-09T00:52:00.000Z',
     });
