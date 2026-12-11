@@ -124,7 +124,7 @@ afterEach(async () => {
 describe('service loop', () => {
   it('turns the outlet off when the wind is over the threshold, and says why', async () => {
     const { app } = await start();
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
     const s = await status(app);
@@ -134,7 +134,7 @@ describe('service loop', () => {
       error: null,
     });
     expect(s.decision).toMatchObject({ assessment: 'windy', command: 'off' });
-    expect(s.decision!.reasons.join(' ')).toMatch(/gusts 37 mph ≥ 20/);
+    expect(s.decision!.reasons.join(' ')).toMatch(/gusts \d+ mph ≥ 20/);
     expect(s.decision!.hold).toEqual({ since: RECORDED_AT.replace('Z', '.000Z') });
     expect(s.log[0]).toMatchObject({ command: 'off', sent: true, trigger: 'poll' });
   });
@@ -148,7 +148,7 @@ describe('service loop', () => {
 
   it('turns it back on once calm for the minimum time, inside the schedule window', async () => {
     const { app } = await start();
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     net.windScale = 0.5;
     clock.advanceMs(30 * MINUTE);
@@ -166,7 +166,7 @@ describe('service loop', () => {
   it('never turns back on while the schedule cannot be read from the bridge', async () => {
     bridge.reads.set('/timeclock', null);
     const { app } = await start();
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
     net.windScale = 0.5;
@@ -181,7 +181,7 @@ describe('service loop', () => {
 
   it('keeps a resumed hold while the schedule cannot be read yet, and restores once it can', async () => {
     const first = await start();
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
     closeOutlet();
@@ -227,13 +227,6 @@ describe('service loop', () => {
     expect(res.body).toContain('d.restoreGustMph');
   });
 
-  it('credits OpenSnow on the status page, as its API terms require', async () => {
-    const { app } = await start();
-    const res = await app.inject({ method: 'GET', url: '/' });
-    expect(res.body).toContain("s.weather.source === 'opensnow'");
-    expect(res.body).toContain('Powered by OpenSnow');
-  });
-
   it('reports which forecast sources were skipped, and why', async () => {
     const { app } = await start();
     await controller.tick();
@@ -241,13 +234,13 @@ describe('service loop', () => {
     const res = await app.inject({ method: 'GET', url: '/' });
     expect(res.body).toContain('s.weather.skipped');
 
-    net.gridDown = true;
+    net.openMeteoDown = true;
     clock.advanceMs(15 * MINUTE);
     await controller.tick();
     const s = await status(app);
-    expect(s.weather.source).toBe('open-meteo');
+    expect(s.weather.source).toBe('nws');
     expect(s.weather.skipped).toHaveLength(1);
-    expect(s.weather.skipped[0]).toMatch(/gridpoints.* answered 503/);
+    expect(s.weather.skipped[0]).toMatch(/open-meteo.* answered 503/);
     const warned = () => logs.filter((l) => l.level === 'warn' && /skipped/.test(l.msg)).length;
     expect(warned()).toBe(1);
     // Logged when the reason changes, not on every poll.
@@ -273,7 +266,7 @@ describe('service loop', () => {
 
   it('turns the outlet straight back off when the schedule turns it on in wind', async () => {
     const { app } = await start();
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     const fetches = net.requests.length;
     bridge.setLevelExternally(ZONE, 100);
@@ -285,7 +278,7 @@ describe('service loop', () => {
 
   it('in dry run, decides and logs but never sends a command', async () => {
     const { app } = await start({ DRY_RUN: 'true' });
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     expect(commands()).toHaveLength(0);
     expect(bridge.levels.get(ZONE)).toBe(100);
@@ -361,7 +354,7 @@ describe('service loop', () => {
     bridge = new FakeBridge(certs);
     bridge.levels.set(ZONE, 100);
     await bridge.startOn(port);
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
     // The new connection carries pushes: the schedule turning it on is answered again.
@@ -372,7 +365,7 @@ describe('service loop', () => {
 
   it('re-reads and re-decides as soon as it reconnects, without waiting for the next poll', async () => {
     const { app, outlet } = await startWithOutlet();
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     const port = bridge.port();
     await bridge.stop();
@@ -390,7 +383,7 @@ describe('service loop', () => {
     const port = await bridge.start();
     await bridge.stop();
     const { outlet } = await startWithOutlet({}, port);
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick(); // bridge down: the outlet's state is unknown
     bridge = new FakeBridge(certs);
     bridge.levels.set(ZONE, 100);
@@ -401,7 +394,7 @@ describe('service loop', () => {
 
   it('reports a command the bridge refuses, and tries again on the next poll', async () => {
     const { app } = await start();
-    net.windScale = 2;
+    net.windScale = 4;
     bridge.rejectCommands = true;
     await controller.tick();
     let s = await status(app);
@@ -430,7 +423,7 @@ describe('service loop', () => {
 
   it('flags forecast hours and the current wind that reach the shutoff thresholds', async () => {
     const { app } = await start();
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     const s = await status(app);
     expect(s.decision).toMatchObject({ gustOver: true, sustainedOver: true });
@@ -468,7 +461,7 @@ describe('service loop', () => {
 
   it('remembers across a restart that it turned the outlet off, and still restores it', async () => {
     await start();
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
     closeOutlet();
@@ -487,7 +480,7 @@ describe('service loop', () => {
 
   it('keeps the decision log across a restart', async () => {
     await start();
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     closeOutlet();
     await bridge.stop();
@@ -540,7 +533,7 @@ describe('service loop', () => {
 
   it('keeps the hold in a file in the state directory', async () => {
     await start();
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     const saved = JSON.parse(readFileSync(join(stateDir, 'state.json'), 'utf8')) as {
       hold: { since: string } | null;
@@ -579,7 +572,7 @@ describe('service loop', () => {
     expect(logs.some((l) => l.level === 'warn' && /decision log.*unreadable/i.test(l.msg))).toBe(
       true,
     );
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
     const s = await status(app);
@@ -596,7 +589,7 @@ describe('service loop', () => {
     const { app } = await start();
     // A directory where the log file should be: log writes fail, state writes still work.
     mkdirSync(join(stateDir, 'log.json'));
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
     const s = await status(app);
@@ -613,7 +606,7 @@ describe('service loop', () => {
     writeFileSync(file, '');
     const { app } = await start({ STATE_DIR: join(file, 'state') }); // ENOTDIR
     expect(logs.some((l) => l.level === 'error' && /state/i.test(l.msg))).toBe(true);
-    net.windScale = 2;
+    net.windScale = 4;
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
     expect((await status(app)).stateError).toMatch(
@@ -679,7 +672,7 @@ describe("service loop: the server's own turn-on (SERVER_ON_AT)", () => {
 
   it('keeps it off in wind, then turns it on once calm for the minimum time', async () => {
     await start(ON_AT);
-    net.windScale = 2;
+    net.windScale = 4;
     clock.advanceMs(9 * MINUTE);
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
