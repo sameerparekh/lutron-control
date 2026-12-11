@@ -33,7 +33,7 @@ function fakeNetwork(fail: (url: string) => boolean = () => false) {
       '../20261211T2114Z/open-meteo-hrrr-meta.json',
     ],
     [
-      /^http:\/\/www\.findu\.com\/cgi-bin\/wxnear\.cgi\?lat=40\.015&lon=-105\.2705&noold=1$/,
+      /^http:\/\/www\.findu\.com\/cgi-bin\/wxnear\.cgi\?lat=40\.0[12]&lon=-105\.27&noold=1$/,
       '../20261211T2130Z/findu-wxnear.html',
     ],
   ];
@@ -282,6 +282,16 @@ describe('nearby citizen weather stations (findu)', () => {
     }).fetch();
     expect(nws.source).toBe('nws');
     expect(nws.nearby).toMatchObject({ gustMph: 14 });
+  });
+
+  it('tells findu only a rounded location and a generic User-Agent, since it is plain http', async () => {
+    const net = fakeNetwork();
+    await createWeatherClient({ fetch: net.fetch, clock: now, ...BASE }).fetch();
+    const req = net.requests.find((r) => r.url.includes('findu.com'))!;
+    // Two decimals: within about 0.4 mi, small against the 5 mi radius.
+    expect(new URL(req.url).searchParams.get('lon')).toBe('-105.27');
+    expect(req.userAgent).not.toBe(UA);
+    expect(req.userAgent).toMatch(/lutron-control/);
   });
 
   it('uses the configured radius and minimum station count', async () => {
