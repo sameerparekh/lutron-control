@@ -112,8 +112,7 @@ const EnvSchema = z.object({
   NEARBY_STATIONS_MIN_COUNT: z.coerce.number().int().min(1).max(50).default(3),
   /**
    * Which percentile of the nearby stations' readings counts (nearest rank; 50 is the median).
-   * 75 is the owner's choice (2026-12-11): single home stations are noisy, but the median
-   * ignored the windier ones.
+   * 75 is the owner's choice (2026-12-11, replacing the median chosen earlier that day).
    */
   NEARBY_STATIONS_PERCENTILE: z.coerce.number().int().min(1).max(100).default(75),
   /** A forecast issued longer ago than this counts as stale data, even if the fetch succeeded. */
