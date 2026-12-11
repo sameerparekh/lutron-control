@@ -21,8 +21,8 @@ const read = (name: string) => JSON.parse(readFileSync(join(DIR, name), 'utf8'))
 /**
  * Fake weather network serving the responses recorded at 2026-12-09T00:52Z. `windScale`
  * multiplies every wind value in the Open-Meteo and NWS grid forecasts and the KBDU observation,
- * so one recording can stand in for a calm or a windy day (the recorded Open-Meteo gusts peak at
- * 7.2 mph, so it takes a scale of 3 or more to reach the default 20 mph shutoff); `windAlerts` serves the recorded wind-alert sample;
+ * so one recording can stand in for a calm or a windy day. In the 3 h after the recording time
+ * Open-Meteo's gusts peak at 6.5 mph, so it takes a scale of 4 to pass the default 20 mph shutoff; `windAlerts` serves the recorded wind-alert sample;
  * `down` answers 503 for every request.
  */
 export class WeatherNetwork {

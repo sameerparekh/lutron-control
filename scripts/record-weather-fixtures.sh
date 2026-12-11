@@ -19,7 +19,12 @@ get "https://api.weather.gov/stations/KBDU/observations/latest" > "${OUT}/nws-kb
 # Recent observations: the latest one often has no wind value yet (see server/src/weather/nws.ts).
 # limit matches RECENT_OBSERVATIONS in server/src/weather/client.ts.
 get "https://api.weather.gov/stations/KBDU/observations?limit=12" > "${OUT}/nws-kbdu-recent.json"
-curl -fsS --retry 3 "https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&hourly=wind_speed_10m,wind_gusts_10m&current=wind_speed_10m,wind_gusts_10m&wind_speed_unit=mph&forecast_days=2&timezone=UTC" > "${OUT}/open-meteo.json"
+# The query server/src/weather/client.ts sends: HRRR (OPEN_METEO_MODEL) in mph.
+curl -fsS --retry 3 "https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&hourly=wind_speed_10m,wind_gusts_10m&current=wind_speed_10m,wind_gusts_10m&wind_speed_unit=mph&forecast_days=2&timezone=UTC&models=ncep_hrrr_conus" > "${OUT}/open-meteo.json"
+# The model's run metadata (when the served run was initialised), for the forecast-age check.
+curl -fsS --retry 3 "https://api.open-meteo.com/data/ncep_hrrr_conus/static/meta.json" > "${OUT}/open-meteo-hrrr-meta.json"
+# Observation stations near the point, nearest first, to choose more than KBDU.
+get "https://api.weather.gov/points/${LAT},${LON}/stations?limit=25" > "${OUT}/nws-stations-near.json"
 # Boulder rarely has a wind alert on the day we record, so also keep the nationwide active wind
 # alerts as a shape sample of a non-empty response.
 get "https://api.weather.gov/alerts/active?event=Wind%20Advisory,High%20Wind%20Warning,High%20Wind%20Watch" > "${OUT}/nws-alerts-wind-sample.json"

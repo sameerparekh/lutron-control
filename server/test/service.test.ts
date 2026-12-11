@@ -134,7 +134,7 @@ describe('service loop', () => {
       error: null,
     });
     expect(s.decision).toMatchObject({ assessment: 'windy', command: 'off' });
-    expect(s.decision!.reasons.join(' ')).toMatch(/gusts \d+ mph ≥ 20/);
+    expect(s.decision!.reasons.join(' ')).toMatch(/gusts 26 mph ≥ 20/);
     expect(s.decision!.hold).toEqual({ since: RECORDED_AT.replace('Z', '.000Z') });
     expect(s.log[0]).toMatchObject({ command: 'off', sent: true, trigger: 'poll' });
   });
