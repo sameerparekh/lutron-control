@@ -116,7 +116,7 @@ function assess(snapshot: WindSnapshot | null, now: Date, c: WindConfig): Wind {
     reasons.push(`forecast has a gap in the next ${c.lookaheadMinutes} min (fail safe)`);
   }
 
-  const readings = [snapshot.measured, snapshot.modelledCurrent].filter(
+  const readings = [snapshot.measured, snapshot.modelledCurrent, snapshot.nearby].filter(
     (r): r is WindReading => r !== null && measuredFresh(r, now, c),
   );
   const max = (xs: (number | null)[]) =>

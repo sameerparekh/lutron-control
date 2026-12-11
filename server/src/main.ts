@@ -47,6 +47,7 @@ async function main(): Promise<void> {
     userAgent: config.nwsUserAgent,
     station: config.observationStation,
     requestTimeoutMs: config.weatherRequestTimeoutMs,
+    nearby: config.nearby,
   });
   const controller = createController({
     config,

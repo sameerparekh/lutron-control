@@ -39,7 +39,10 @@ export class WeatherNetwork {
   openMeteoDown = false;
   /** Answer 503 for findu's nearby-stations list only. */
   nearbyDown = false;
-  /** Multiplies the nearby stations' wind on top of windScale, to make only them windy. */
+  /**
+   * Multiplies the nearby stations' wind. windScale leaves them alone: unscaled, their median
+   * (gust 14, sustained 4) is below every threshold, so tests of the forecast see its own values.
+   */
   nearbyScale = 1;
   /** Serve a real KBDU report with no decoded wind and no METAR, and no recent list. */
   observationWithoutWind = false;
@@ -84,7 +87,7 @@ export class WeatherNetwork {
     if (/findu\.com\/cgi-bin\/wxnear\.cgi/.test(url)) {
       if (this.nearbyDown) return new Response('unavailable', { status: 503 });
       // Scale the speed and gust cells (the two after temperature) of every station row.
-      const scale = this.windScale * this.nearbyScale;
+      const scale = this.nearbyScale;
       const html = readFileSync(FINDU, 'utf8').replace(
         /(<\/td><td>[A-Z]{1,2}<\/td><td>[\d:]+ <\/td><td>-?\d+<\/td>)<td>(\d+)<\/td><td>(\d+)<\/td>/g,
         (_m, head: string, speed: string, gust: string) =>

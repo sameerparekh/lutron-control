@@ -251,7 +251,7 @@ describe('service loop', () => {
 
   it("turns the outlet off on the nearby stations' median when the forecast is below the threshold", async () => {
     await start();
-    net.nearbyScale = 2; // median gust 28, sustained 8; unscaled forecast gusts peak at 18
+    net.nearbyScale = 2; // median gust 28, sustained 8; the unscaled forecast peaks at 18
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
     expect(controller.status().decision?.reasons.join('; ')).toMatch(/gusts 28 mph ≥ 20/);
