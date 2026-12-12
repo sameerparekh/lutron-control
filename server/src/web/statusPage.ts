@@ -112,7 +112,7 @@ function render(s) {
     (s.weather.measuredNote ? '<p class="muted">' + esc(s.weather.measuredNote) + '</p>' : '') +
     '<p>Nearby home weather stations: ' +
     (n
-      ? 'median of ' + n.stations.length + ' within ' + n.radiusMiles + ' mi: sustained ' + (n.sustainedMph === null ? 'not reported' : mph(n.sustainedMph) + ' mph') +
+      ? n.percentile + 'th percentile of ' + n.stations.length + ' within ' + n.radiusMiles + ' mi: sustained ' + (n.sustainedMph === null ? 'not reported' : mph(n.sustainedMph) + ' mph') +
         ', gust ' + (n.gustMph === null ? 'not reported' : mph(n.gustMph) + ' mph') + ', oldest report ' + ago(n.at, s.now)
       : 'none') +
     '</p>' +

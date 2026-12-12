@@ -16,7 +16,7 @@ const BASE = {
   userAgent: UA,
   station: 'KBDU',
   requestTimeoutMs: 15_000,
-  nearby: { radiusMiles: 5, maxAgeMinutes: 20, minStations: 3 },
+  nearby: { radiusMiles: 5, maxAgeMinutes: 20, minStations: 3, percentile: 75 },
 };
 
 /** Fake network: serves the recorded responses by URL, and records every request. */
@@ -263,7 +263,7 @@ describe('weather client', () => {
 });
 
 describe('nearby citizen weather stations (findu)', () => {
-  it('reads the median of the stations near the location, whichever source forecasts', async () => {
+  it('reads the 75th percentile of the stations near the location, whichever source forecasts', async () => {
     const net = fakeNetwork();
     const w = await createWeatherClient({ fetch: net.fetch, clock: now, ...BASE }).fetch();
     // Plain http: findu's https server sends an incomplete certificate chain.
@@ -271,7 +271,7 @@ describe('nearby citizen weather stations (findu)', () => {
       net.requests.some((r) => r.url.startsWith('http://www.findu.com/cgi-bin/wxnear.cgi')),
     ).toBe(true);
     // The 7 stations within 5 mi in findu-wxnear.html (see nearby.test.ts).
-    expect(w.nearby).toMatchObject({ gustMph: 14, sustainedMph: 4 });
+    expect(w.nearby).toMatchObject({ gustMph: 19, sustainedMph: 6 });
     expect(w.nearby!.stations).toHaveLength(7);
     // Dated from the fetch: GW0194's report was 14:46 old.
     expect(w.nearby!.at).toEqual(new Date(now.now().getTime() - (14 * 60 + 46) * 1000));
@@ -281,7 +281,7 @@ describe('nearby citizen weather stations (findu)', () => {
       ...BASE,
     }).fetch();
     expect(nws.source).toBe('nws');
-    expect(nws.nearby).toMatchObject({ gustMph: 14 });
+    expect(nws.nearby).toMatchObject({ gustMph: 19 });
   });
 
   it('tells findu only a rounded location and a generic User-Agent, since it is plain http', async () => {
@@ -295,7 +295,7 @@ describe('nearby citizen weather stations (findu)', () => {
 
   it('uses the configured radius and minimum station count', async () => {
     const net = fakeNetwork();
-    const nearby = { radiusMiles: 1.5, maxAgeMinutes: 20, minStations: 3 };
+    const nearby = { radiusMiles: 1.5, maxAgeMinutes: 20, minStations: 3, percentile: 75 };
     const w = await createWeatherClient({ fetch: net.fetch, clock: now, ...BASE, nearby }).fetch();
     expect(w.nearby).toBeNull();
     expect(w.nearbyNote).toMatch(
@@ -303,9 +303,9 @@ describe('nearby citizen weather stations (findu)', () => {
     );
   });
 
-  it('counts gusts and sustained winds apart in the note, as the medians do', async () => {
+  it('counts gusts and sustained winds apart in the note, as the percentiles do', async () => {
     // Within 2 mi: EW8078, FW1714, FW9328. Blank FW1714's speed and FW9328's gust: every station
-    // reports something, but only 2 gusts and 2 sustained winds, so neither median is taken.
+    // reports something, but only 2 gusts and 2 sustained winds, so neither percentile is taken.
     const html = readFileSync(
       join(import.meta.dirname, 'fixtures/weather/20261211T2130Z/findu-wxnear.html'),
       'utf8',
@@ -315,7 +315,7 @@ describe('nearby citizen weather stations (findu)', () => {
     const net = fakeNetwork();
     const fetch: Fetch = async (url, init) =>
       url.includes('findu.com') ? new Response(html) : net.fetch(url, init);
-    const nearby = { radiusMiles: 2, maxAgeMinutes: 20, minStations: 3 };
+    const nearby = { radiusMiles: 2, maxAgeMinutes: 20, minStations: 3, percentile: 75 };
     const w = await createWeatherClient({ fetch, clock: now, ...BASE, nearby }).fetch();
     expect(w.nearby).toBeNull();
     expect(w.nearbyNote).toMatch(/2 reported a gust and 2 sustained wind; need at least 3/);
@@ -329,7 +329,7 @@ describe('nearby citizen weather stations (findu)', () => {
     expect(w.nearbyNote).toMatch(/findu.*503/);
   });
 
-  it('has no note when the median was read', async () => {
+  it('has no note when the percentile was read', async () => {
     const w = await createWeatherClient({
       fetch: fakeNetwork().fetch,
       clock: now,

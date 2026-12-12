@@ -104,12 +104,17 @@ const EnvSchema = z.object({
    */
   NEARBY_STATIONS_RADIUS_MILES: z.coerce.number().positive().max(25).default(5),
   /**
-   * A station's report older than this is left out of the median. Ours: the stations in the
+   * A station's report older than this is left out. Ours: the stations in the
    * 2026-12-11 recording had all reported within 15 min.
    */
   NEARBY_STATIONS_MAX_AGE_MINUTES: minutes(20),
-  /** The median counts only over at least this many stations; fewer, and it's ignored. */
+  /** The percentile counts only over at least this many stations; fewer, and it's ignored. */
   NEARBY_STATIONS_MIN_COUNT: z.coerce.number().int().min(1).max(50).default(3),
+  /**
+   * Which percentile of the nearby stations' readings counts (nearest rank; 50 is the median).
+   * 75 is the owner's choice (2026-12-11, replacing the median chosen earlier that day).
+   */
+  NEARBY_STATIONS_PERCENTILE: z.coerce.number().int().min(1).max(100).default(75),
   /** A forecast issued longer ago than this counts as stale data, even if the fetch succeeded. */
   WEATHER_FORECAST_MAX_AGE_MINUTES: minutes(720),
   /**
@@ -172,7 +177,7 @@ export interface Config {
   location: { latitude: number; longitude: number };
   nwsUserAgent: string;
   observationStation: string;
-  nearby: { radiusMiles: number; maxAgeMinutes: number; minStations: number };
+  nearby: { radiusMiles: number; maxAgeMinutes: number; minStations: number; percentile: number };
   weatherRequestTimeoutMs: number;
   dryRun: boolean;
   wind: WindConfig;
@@ -255,6 +260,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       radiusMiles: e.NEARBY_STATIONS_RADIUS_MILES,
       maxAgeMinutes: e.NEARBY_STATIONS_MAX_AGE_MINUTES,
       minStations: e.NEARBY_STATIONS_MIN_COUNT,
+      percentile: e.NEARBY_STATIONS_PERCENTILE,
     },
     weatherRequestTimeoutMs: e.WEATHER_REQUEST_TIMEOUT_SECONDS * 1000,
     dryRun: e.DRY_RUN === 'true',

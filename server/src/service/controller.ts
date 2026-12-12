@@ -79,12 +79,13 @@ export interface Status {
     measured: { at: string; sustainedMph: number | null; gustMph: number | null } | null;
     /** Why there is no measured wind to judge, if there isn't; null when there is. */
     measuredNote: string | null;
-    /** Median of the nearby CWOP stations, with the stations it was taken over; null if none. */
+    /** NEARBY_STATIONS_PERCENTILE of the nearby CWOP stations, with the stations it was taken over; null if none. */
     nearby: {
       at: string;
       sustainedMph: number | null;
       gustMph: number | null;
       radiusMiles: number;
+      percentile: number;
       stations: {
         call: string;
         distanceMiles: number;
@@ -93,7 +94,7 @@ export interface Status {
         gustMph: number | null;
       }[];
     } | null;
-    /** Why there is no nearby median, if there isn't. */
+    /** Why there is no nearby percentile, if there isn't. */
     nearbyNote: string | null;
     alerts: { event: string; onset: string; ends: string }[] | null;
   };
@@ -515,6 +516,7 @@ export function createController({
                 sustainedMph: snapshot.nearby.sustainedMph,
                 gustMph: snapshot.nearby.gustMph,
                 radiusMiles: config.nearby.radiusMiles,
+                percentile: config.nearby.percentile,
                 stations: snapshot.nearby.stations.map((st) => ({ ...st, at: iso(st.at) })),
               }
             : null,

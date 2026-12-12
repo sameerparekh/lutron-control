@@ -4,7 +4,8 @@ import { toMph, type WindReading } from './units.js';
  * findu's list of Citizen Weather Observer Program (CWOP) stations near a point:
  * http://www.findu.com/cgi-bin/wxnear.cgi?lat=&lon=&noold=1 (HTML only, no key). These are home
  * weather stations, so single readings are noisy (fixtures/weather/20261211T2130Z: gusts from 1 to
- * 33 mph within 8 mi); medianNearby combines them (owner's choice, 2026-12-11: the median).
+ * 33 mph within 8 mi); percentileNearby combines them (owner's choice, 2026-12-11: the 75th
+ * percentile, NEARBY_STATIONS_PERCENTILE, after first choosing the median).
  *
  * Units, checked against fixtures/weather/20261211T2130Z:
  * - distance is in miles: EW8078 is listed at 1.0, and findu-posit-first.html puts it at
@@ -22,7 +23,7 @@ export interface StationReport {
   gustMph: number | null;
 }
 
-/** The nearby stations' median wind, with the stations it was taken over. */
+/** The nearby stations' percentile wind, with the stations it was taken over. */
 export interface NearbyWind extends WindReading {
   stations: StationReport[];
 }
@@ -87,28 +88,32 @@ export interface NearbyOptions {
   radiusMiles: number;
   maxAgeMinutes: number;
   minStations: number;
+  /** 1-100; 50 is the median, 100 the highest. */
+  percentile: number;
 }
 
 /**
- * The median gust and the median sustained wind of the stations within the radius that reported
- * within the age limit, each over the stations that report it, and only with at least
- * minStations values (else that value is null; both null gives null). An even count takes the
- * higher middle value, so a tie leans towards wind (fail safe). Dated by the oldest report used.
+ * The given percentile of the gusts, and of the sustained winds, of the stations within the radius
+ * that reported within the age limit, each over the stations that report it, and only with at
+ * least minStations values (else that value is null; both null gives null). Nearest rank: the
+ * ceil(p/100 × n)-th smallest value, always a reported reading and never interpolated down, so
+ * it leans towards wind (fail safe). Dated by the oldest report used.
  */
-export function medianNearby(
+export function percentileNearby(
   reports: readonly StationReport[],
-  { now, radiusMiles, maxAgeMinutes, minStations }: NearbyOptions,
+  { now, radiusMiles, maxAgeMinutes, minStations, percentile }: NearbyOptions,
 ): NearbyWind | null {
   const stations = reports.filter(
     (r) =>
       r.distanceMiles <= radiusMiles && now.getTime() - r.at.getTime() <= maxAgeMinutes * 60_000,
   );
-  const median = (xs: (number | null)[]): number | null => {
+  const pick = (xs: (number | null)[]): number | null => {
     const v = xs.filter((x): x is number => x !== null).sort((a, b) => a - b);
-    return v.length >= minStations ? v[Math.floor(v.length / 2)]! : null;
+    if (v.length < minStations || v.length === 0) return null;
+    return v[Math.max(0, Math.ceil((percentile / 100) * v.length) - 1)]!;
   };
-  const gustMph = median(stations.map((s) => s.gustMph));
-  const sustainedMph = median(stations.map((s) => s.sustainedMph));
+  const gustMph = pick(stations.map((s) => s.gustMph));
+  const sustainedMph = pick(stations.map((s) => s.sustainedMph));
   if (gustMph === null && sustainedMph === null) return null;
   const at = new Date(Math.min(...stations.map((s) => s.at.getTime())));
   return { at, gustMph, sustainedMph, stations };

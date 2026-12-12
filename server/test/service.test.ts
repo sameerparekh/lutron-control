@@ -126,6 +126,7 @@ describe('service loop', () => {
   it('turns the outlet off when the wind is over the threshold, and says why', async () => {
     const { app } = await start();
     net.windScale = 4;
+    net.nearbyScale = 0.25; // nearby stays at its unscaled gust 19, so the forecast's 26 is the max
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
     const s = await status(app);
@@ -230,12 +231,17 @@ describe('service loop', () => {
     expect(res.body).toContain('d.restoreGustMph');
   });
 
-  it("shows the nearby stations' median and the stations behind it", async () => {
+  it("shows the nearby stations' 75th percentile and the stations behind it", async () => {
     const { app } = await start();
     await controller.tick();
     const s = await status(app);
     // findu-wxnear.html (2026-12-11T21:30Z): 7 stations within the default 5 mi.
-    expect(s.weather.nearby).toMatchObject({ gustMph: 14, sustainedMph: 4, radiusMiles: 5 });
+    expect(s.weather.nearby).toMatchObject({
+      gustMph: 19,
+      sustainedMph: 6,
+      radiusMiles: 5,
+      percentile: 75,
+    });
     expect(s.weather.nearby!.stations).toHaveLength(7);
     expect(s.weather.nearby!.stations[0]).toEqual({
       call: 'EW8078',
@@ -249,12 +255,12 @@ describe('service loop', () => {
     expect(res.body).toContain('s.weather.nearby');
   });
 
-  it("turns the outlet off on the nearby stations' median when the forecast is below the threshold", async () => {
+  it("turns the outlet off on the nearby stations' 75th percentile when the forecast is below the threshold", async () => {
     await start();
-    net.nearbyScale = 2; // median gust 28, sustained 8; the unscaled forecast peaks at 18
+    net.nearbyScale = 2; // p75 gust 38, sustained 12; the unscaled forecast peaks at 18
     await controller.tick();
     expect(bridge.levels.get(ZONE)).toBe(0);
-    expect(controller.status().decision?.reasons.join('; ')).toMatch(/gusts 28 mph ≥ 20/);
+    expect(controller.status().decision?.reasons.join('; ')).toMatch(/gusts 38 mph ≥ 20/);
   });
 
   it('carries on without nearby stations, and says why, when findu is down', async () => {
