@@ -5,6 +5,12 @@ name: Record weather fixtures
 # On demand only: a pull_request trigger re-runs on every push to a PR that contains this file.
 on:
   workflow_dispatch:
+    inputs:
+      script:
+        description: Recording script under scripts/
+        type: choice
+        options: [record-weather-fixtures.sh, record-wind-history.sh]
+        default: record-weather-fixtures.sh
 
 permissions:
   contents: write
@@ -18,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_name }}
-      - run: scripts/record-weather-fixtures.sh
+      - run: scripts/${{ inputs.script || 'record-weather-fixtures.sh' }}
       - name: Commit the recording to the branch
         run: |
           git config user.name "github-actions[bot]"
