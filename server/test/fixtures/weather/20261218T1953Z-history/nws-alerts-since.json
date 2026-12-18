@@ -1,0 +1,9 @@
+{
+    "@context": {
+        "@version": "1.1"
+    },
+    "type": "FeatureCollection",
+    "features": [],
+    "title": "Watches, warnings, and advisories issued since Thu, Dec 17, 2026 1:53:27 PM +0000 for 40.015 N, 105.2705 W",
+    "updated": "2026-12-12T00:00:00+00:00"
+}
